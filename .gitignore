@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+*.local
+.DS_Store
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.claude/

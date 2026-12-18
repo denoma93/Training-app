@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import type { Exercise, Workout, WorkoutSet } from '../db';
+import { startOfWeek, type Data } from '../analytics';
+import { latestReport, nextWeeklyReportAt, weeklyReport } from '../report';
+
+const DAY = 86400000;
+// "Now" is a Wednesday; last week = the Mon–Sun before it.
+const NOW = new Date('2026-12-09T18:00:00').getTime();
+const THIS_WEEK = startOfWeek(NOW);
+const LAST_WEEK = startOfWeek(THIS_WEEK - 3 * DAY);
+
+const EX: Exercise[] = [
+  ['Barbell Curl', 'Biceps', 'Barbell'],
+  ['Hammer Curl', 'Biceps', 'Dumbbell'],
+  ['Tricep Pushdown', 'Triceps', 'Cable'],
+  ['Back Squat', 'Legs', 'Barbell'],
+  ['Romanian Deadlift', 'Legs', 'Barbell'],
+  ['Bench Press', 'Chest', 'Barbell'],
+  ['Barbell Row', 'Back', 'Barbell'],
+  ['Overhead Press', 'Shoulders', 'Barbell'],
+  ['Hip Thrust', 'Glutes', 'Barbell'],
+  ['Plank', 'Core', 'Bodyweight'],
+].map(([name, muscle, equipment]) => ({ id: name, name, muscle, equipment, videos: [], createdAt: 0 }));
+
+let n = 0;
+function add(data: Data, start: number, name: string, items: [string, number][], open = false) {
+  const id = `w${++n}`;
+  data.workouts.push({ id, name, startedAt: start, endedAt: open ? undefined : start + 3600000, exerciseIds: items.map((i) => i[0]) } as Workout);
+  for (const [ex, count] of items)
+    for (let i = 0; i < count; i++)
+      data.sets.push({ id: `s${++n}`, workoutId: id, exerciseId: ex, order: i, weight: 50, reps: 10, done: !open, performedAt: start } as WorkoutSet);
+  return id;
+}
+
+/** A normal week: arms twice (curls + pushdowns), legs, push, pull. */
+function normalWeek(data: Data, ws: number, skipTricepsOnThursday = false) {
+  add(data, ws + 9 * 3600000, 'Arms', [['Barbell Curl', 3], ['Tricep Pushdown', 3]]);
+  add(data, ws + 1 * DAY + 9 * 3600000, 'Legs', [['Back Squat', 3], ['Romanian Deadlift', 3], ['Hip Thrust', 3], ['Plank', 3]]);
+  add(data, ws + 2 * DAY + 9 * 3600000, 'Upper', [['Bench Press', 3], ['Barbell Row', 3], ['Overhead Press', 3]]);
+  add(data, ws + 3 * DAY + 9 * 3600000, 'Arms', skipTricepsOnThursday ? [['Barbell Curl', 3], ['Hammer Curl', 3]] : [['Hammer Curl', 3], ['Tricep Pushdown', 3]]);
+}
+
+function build(lastWeekSkips: boolean): Data {
+  const data: Data = { workouts: [], sets: [], exercises: EX };
+  for (let w = 5; w >= 2; w--) normalWeek(data, startOfWeek(LAST_WEEK - (w - 1) * 7 * DAY + DAY));
+  normalWeek(data, LAST_WEEK, lastWeekSkips);
+  return data;
+}
+
+describe('weekly report', () => {
+  it('makes the current week available at Sunday 18:00, but not before', () => {
+    const data = build(false);
+    add(data, THIS_WEEK + DAY + 9 * 3600000, 'Arms', [['Barbell Curl', 3]]);
+    const sunday = new Date(THIS_WEEK);
+    sunday.setDate(sunday.getDate() + 6);
+    sunday.setHours(18, 0, 0, 0);
+    const release = sunday.getTime();
+
+    expect(latestReport(data, release - 1)?.weekStart).toBe(LAST_WEEK);
+    expect(latestReport(data, release)?.weekStart).toBe(THIS_WEEK);
+  });
+
+  it('schedules the next local Sunday at 18:00', () => {
+    const sunday = new Date(THIS_WEEK);
+    sunday.setDate(sunday.getDate() + 6);
+    sunday.setHours(17, 0, 0, 0);
+    const release = new Date(nextWeeklyReportAt(sunday.getTime()));
+    expect(release.getDay()).toBe(0);
+    expect(release.getHours()).toBe(18);
+    expect(release.getDate()).toBe(sunday.getDate());
+  });
+
+  it('flags triceps hit once instead of the usual twice', () => {
+    const data = build(true);
+    const r = weeklyReport(data, LAST_WEEK)!;
+    expect(r.workouts).toBe(4);
+    expect(r.usual?.muscleFreq.Triceps).toBe(2);
+    const tri = r.lacking.find((m) => m.muscle === 'Triceps')!;
+    expect(tri.status).toBe('low');
+    expect(tri.reason).toBe('Hit 1× (usually 2×)');
+    expect(r.lacking.map((m) => m.muscle)).toEqual(['Triceps']);
+    expect(r.allGood).toBe(false);
+  });
+
+  it('first week: only flags muscles that were not hit at all', () => {
+    const data: Data = { workouts: [], sets: [], exercises: EX };
+    add(data, LAST_WEEK + 9 * 3600000, 'Arms', [['Barbell Curl', 3], ['Tricep Pushdown', 3]]);
+    const r = weeklyReport(data, LAST_WEEK)!;
+    expect(r.usual).toBeNull();
+    expect(r.lacking.map((m) => m.muscle)).not.toContain('Biceps');
+    expect(r.lacking.map((m) => m.muscle)).toContain('Legs');
+    expect(r.lacking.every((m) => m.status === 'missed')).toBe(true);
+  });
+
+  it('reports a weekly estimated 1RM decline from the previous completed session', () => {
+    const data = build(false);
+    const currentWorkoutId = add(data, THIS_WEEK + DAY + 9 * 3600000, 'Arms', [['Barbell Curl', 3]]);
+    for (const set of data.sets.filter((item) => item.workoutId === currentWorkoutId)) set.weight = 40;
+    const unfinishedWorkoutId = add(data, THIS_WEEK + 2 * DAY + 9 * 3600000, 'Arms', [['Barbell Curl', 3]], true);
+    for (const set of data.sets.filter((item) => item.workoutId === unfinishedWorkoutId)) {
+      set.weight = 20;
+      set.done = true;
+    }
+
+    const report = weeklyReport(data, THIS_WEEK)!;
+    expect(report.weaknesses).toHaveLength(1);
+    expect(report.weaknesses[0].exercise.id).toBe('Barbell Curl');
+    expect(report.weaknesses[0].before).toBeCloseTo(50 * (1 + 10 / 30));
+    expect(report.weaknesses[0].after).toBeCloseTo(40 * (1 + 10 / 30));
+    expect(report.weaknesses[0].pct).toBeCloseTo(-20);
+  });
+});
