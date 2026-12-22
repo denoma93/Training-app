@@ -5,11 +5,15 @@ import { alertDone } from '../lib/device';
 export function RestTimer({
   endsAt,
   total,
+  label = 'Rest',
+  doneLabel = 'Next set',
   onChange,
   onDone,
 }: {
   endsAt: number;
   total: number;
+  label?: string;
+  doneLabel?: string;
   onChange: (endsAt: number) => void;
   onDone: () => void;
 }) {
@@ -49,7 +53,7 @@ export function RestTimer({
       <div className="rest-bar" style={{ width: `${pct * 100}%` }} />
       {phase === 'run' ? (
         <>
-          <span className="rest-label">Rest</span>
+          <span className="rest-label">{label}</span>
           <button className="chip" onClick={() => onChange(endsAt - 15000)}>
             −15
           </button>
@@ -64,7 +68,7 @@ export function RestTimer({
           </button>
         </>
       ) : (
-        <strong className="rest-go">Next set</strong>
+        <strong className="rest-go">{doneLabel}</strong>
       )}
     </div>
   );

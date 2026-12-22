@@ -16,6 +16,7 @@ export interface DailyChecklistTask {
 export interface DailyChecklistEntry {
   date: string;
   completedIds: string[];
+  mealChoices: Record<string, string>;
   morningWeight: number | null;
   steps: number | null;
   cardioPeriod: CardioPeriod;
@@ -113,6 +114,7 @@ export function emptyDailyChecklistEntry(date: string): DailyChecklistEntry {
   return {
     date,
     completedIds: [],
+    mealChoices: {},
     morningWeight: null,
     steps: null,
     cardioPeriod: '',
@@ -137,6 +139,11 @@ export function normalizeDailyChecklistEntry(value: unknown, date: string): Dail
     completedIds: Array.isArray(value.completedIds)
       ? [...new Set(value.completedIds.filter((id): id is string => typeof id === 'string'))]
       : [],
+    mealChoices: isRecord(value.mealChoices)
+      ? Object.fromEntries(Object.entries(value.mealChoices).filter(
+          (entry): entry is [string, string] => !!entry[0] && typeof entry[1] === 'string' && !!entry[1],
+        ))
+      : {},
     morningWeight: finiteOrNull(value.morningWeight),
     steps: finiteOrNull(value.steps),
     cardioPeriod: period === 'fasted' || period === 'morning' || period === 'evening' || period === 'post-workout'

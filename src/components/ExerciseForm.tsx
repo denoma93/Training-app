@@ -7,6 +7,7 @@ import { VariationToggles } from './VariantPicker';
 import { Icon } from './Icon';
 import { confirmPause } from '../lib/fx';
 import { Help } from './Help';
+import { DEFAULT_REP_MAX, DEFAULT_REP_MIN } from '../lib/progression';
 
 const EQUIPMENT = ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Bodyweight', 'Kettlebell', 'Band', 'Other'];
 
@@ -25,8 +26,11 @@ export function ExerciseForm({
   const [muscle, setMuscle] = useState('Chest');
   const [equipment, setEquipment] = useState('');
   const [notes, setNotes] = useState('');
+  const [repMin, setRepMin] = useState(String(DEFAULT_REP_MIN));
+  const [repMax, setRepMax] = useState(String(DEFAULT_REP_MAX));
   const [dims, setDims] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
     if (open) setSaved(false);
   }, [open]);
@@ -36,15 +40,26 @@ export function ExerciseForm({
     setMuscle(exercise?.muscle ?? 'Chest');
     setEquipment(exercise?.equipment ?? '');
     setNotes(exercise?.notes ?? '');
+    setRepMin(String(exercise?.repMin ?? DEFAULT_REP_MIN));
+    setRepMax(String(exercise?.repMax ?? DEFAULT_REP_MAX));
     setDims(exercise?.variationDims ?? null);
+    setError('');
   }, [open, exercise]);
 
   async function save() {
+    const min = Number(repMin);
+    const max = Number(repMax);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || min > 100 || max > 100 || max < min) {
+      setError('Enter a valid rep range from 1 to 100, with the maximum at least the minimum.');
+      return;
+    }
     const data = {
       name: name.trim(),
       muscle,
       equipment: equipment || undefined,
       notes: notes.trim() || undefined,
+      repMin: min,
+      repMax: max,
       variationDims: dims ?? undefined,
     };
     if (!data.name || saved) return;
@@ -93,6 +108,20 @@ export function ExerciseForm({
           Notes
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Seat height, grip, cues…" />
         </label>
+        <fieldset className="exercise-rep-range">
+          <legend>Target reps</legend>
+          <p className="muted small">Aim for this range at each weight. Log the reps you actually complete for every set.</p>
+          <div className="exercise-rep-range-fields">
+            <label>
+              Minimum
+              <input type="number" min="1" max="100" value={repMin} onChange={(e) => { setRepMin(e.target.value); setError(''); }} />
+            </label>
+            <label>
+              Maximum
+              <input type="number" min={repMin || 1} max="100" value={repMax} onChange={(e) => { setRepMax(e.target.value); setError(''); }} />
+            </label>
+          </div>
+        </fieldset>
         <fieldset className="prog">
           <legend>
             Variations to track <Help>Pick what you log each session, like grip or attachment. Each variation keeps its own records.</Help>
@@ -103,6 +132,7 @@ export function ExerciseForm({
             onChange={setDims}
           />
         </fieldset>
+        {error && <p className="error small" role="alert">{error}</p>}
         <button className={`btn btn-accent btn-block ${saved ? 'confirmed' : ''}`} onClick={save} disabled={!name.trim()}>
           {saved ? <Icon name="check" size={22} /> : 'Save'}
         </button>

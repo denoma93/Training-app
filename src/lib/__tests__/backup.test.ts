@@ -2,8 +2,9 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
 import { autoSnapshot, backupData, importBackup, listSnapshots, parseBackup, restoreSnapshot, takeSnapshot } from '../backup';
+import { MAX_DROP_STAGES } from '../dropSets';
 import { exerciseHistory } from '../stats';
-import { addExerciseToWorkout, deleteWorkout, finishWorkout, startWorkout } from '../workout';
+import { addExerciseToWorkout, deleteWorkout, finishWorkout, startWorkout, startWorkoutFromTemplate } from '../workout';
 
 async function logOne() {
   const bench = (await db.exercises.where('name').equals('Bench Press').first())!;
@@ -59,6 +60,47 @@ describe('backups & snapshots', () => {
     expect((await db.settings.get('youtubeApiKey'))?.value).toBe('SECRET'); // device setting untouched
     expect((await db.settings.get('coachChanges'))?.value).toEqual(coachChanges);
     expect((await db.settings.get('workoutTemplates'))?.value).toEqual(workoutTemplates);
+  });
+
+  it('preserves superset and drop-stage metadata in backups', async () => {
+    const bench = (await db.exercises.where('name').equals('Bench Press').first())!.id;
+    const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
+    const workoutId = await startWorkoutFromTemplate({
+      id: 'superset-drop',
+      name: 'Superset and drop set',
+      exerciseIds: [bench, squat],
+      setLayouts: { [bench]: [false], [squat]: [false] },
+      dropLayouts: { [bench]: [2], [squat]: [0] },
+      supersetPairs: [[bench, squat]],
+    });
+
+    const restored = parseBackup(await backupData());
+    expect(restored.workouts.find((workout) => workout.id === workoutId)?.supersetPairs).toEqual([[bench, squat]]);
+    const dropSets = restored.sets.filter((set) => set.exerciseId === bench).sort((a, b) => a.order - b.order);
+    expect(dropSets.map((set) => set.dropIndex)).toEqual([undefined, 1, 2]);
+    expect(dropSets.every((set) => set.dropGroupId)).toBe(true);
+  });
+
+  it('drops invalid superset and drop-stage metadata when parsing backups', async () => {
+    const bench = (await db.exercises.where('name').equals('Bench Press').first())!.id;
+    const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
+    await startWorkoutFromTemplate({
+      id: 'invalid-superset-drop',
+      name: 'Invalid metadata',
+      exerciseIds: [bench, squat],
+      setLayouts: { [bench]: [false], [squat]: [false] },
+      dropLayouts: { [bench]: [1], [squat]: [0] },
+      supersetPairs: [[bench, squat]],
+    });
+
+    const data = await backupData();
+    data.workouts[0].supersetPairs = [['missing', bench]];
+    const invalidDrop = data.sets.find((set) => set.dropIndex === 1)!;
+    invalidDrop.dropIndex = MAX_DROP_STAGES + 1;
+
+    const restored = parseBackup(data);
+    expect(restored.workouts[0].supersetPairs).toBeUndefined();
+    expect(restored.sets.some((set) => set.id === invalidDrop.id)).toBe(false);
   });
 
   it('rejects files that are not backups', async () => {

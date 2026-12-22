@@ -5,13 +5,14 @@ import { db } from '../lib/db';
 import {
   exerciseTrends,
   prTimeline,
+  startOfWeek,
   type TrendStatus,
 } from '../lib/analytics';
 import { repMax, PR_LABEL } from '../lib/progression';
 import { fmtNum, formatDate } from '../lib/format';
 import { useSettings } from '../lib/settings';
 import { Icon } from '../components/Icon';
-import { latestReport } from '../lib/report';
+import { weeklyReport } from '../lib/report';
 import { variantLabel } from '../lib/variations';
 import { Seg } from '../components/Seg';
 import { ProgressChart } from '../components/ProgressChart';
@@ -84,28 +85,26 @@ export default function StatsPage() {
   }));
   const trends = exerciseTrends(data, now);
   const prs = prTimeline(data).filter((p) => p.date >= now - 30 * DAY);
-  const report = latestReport(data, now);
+  const reportWeekStart = startOfWeek(now);
+  const report = weeklyReport(data, reportWeekStart);
 
   return (
     <div className="page">
       <h1>Stats</h1>
 
-      {report && (
-        <Link to={`/report?w=${report.weekStart}`} className="card report-banner">
-          <span className="report-icon">
-            <Icon name="chart" size={22} />
+      <Link to={`/report?w=${reportWeekStart}`} className="card report-banner">
+        <span className="report-icon">
+          <Icon name="chart" size={22} />
+        </span>
+        <span>
+          <strong>Weekly report</strong>
+          <span className="muted small">
+            {new Date(reportWeekStart).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} week ·{' '}
+            {report ? 'In progress' : 'Add your weekly check-in'}
           </span>
-          <span>
-            <strong>Weekly report</strong>
-            <span className="muted small">
-              {' '}
-              {new Date(report.weekStart).toLocaleDateString('en-US', { day: 'numeric', month: 'short' })} week ·{' '}
-              Diary for your week
-            </span>
-          </span>
-          <Icon name="chevronRight" />
-        </Link>
-      )}
+        </span>
+        <Icon name="chevronRight" />
+      </Link>
 
       <section>
         <h2 className="section-title flush">Daily averages · rolling 7 days</h2>

@@ -60,6 +60,17 @@ describe('analytics', () => {
     expect(weekStreak(data, NOW)).toBeGreaterThanOrEqual(2);
   });
 
+  it('keeps untimed workouts in workout counts but excludes their duration', () => {
+    const untimed = build([{ daysAgo: 1, items: [['Bench Press', 3, 85, 8]] }], EXS);
+    untimed.workouts[0].timingEnabled = false;
+    untimed.workouts[0].timedDurationMs = 0;
+
+    const weeks = weeklyStats(untimed, 2, NOW);
+    expect(weeks.reduce((sum, week) => sum + week.workouts, 0)).toBe(1);
+    expect(weeks.reduce((sum, week) => sum + week.minutes, 0)).toBe(0);
+    expect(weeks.reduce((sum, week) => sum + week.sets, 0)).toBe(3);
+  });
+
   it('computes trends and PR timeline', () => {
     const t = exerciseTrends(data, NOW).find((x) => x.exercise.id === 'Bench Press')!;
     expect(t.status).toBe('progressing');

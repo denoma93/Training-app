@@ -34,6 +34,14 @@ export interface Workout {
   startedAt: number;
   /** undefined while the workout is in progress */
   endedAt?: number;
+  timingEnabled?: boolean;
+  timingStartedAt?: number;
+  /** Time accumulated while timing was enabled; finalized when the workout ends. */
+  timedDurationMs?: number;
+  /** The timer was disabled at least once during this workout. */
+  timingPaused?: boolean;
+  /** Adjacent exercise pairs that form supersets. */
+  supersetPairs?: [string, string][];
   /** order of exercises as they were added to the session */
   exerciseIds: string[];
   notes?: string;
@@ -49,6 +57,10 @@ export interface WorkoutTemplate {
   exerciseIds: string[];
   /** Set order and warm-up markers, keyed by exercise id. */
   setLayouts: Record<string, boolean[]>;
+  /** Number of additional drop stages per planned set, aligned with setLayouts. */
+  dropLayouts?: Record<string, number[]>;
+  /** Adjacent exercise pairs that form supersets. */
+  supersetPairs?: [string, string][];
   exerciseVariants?: Record<string, Record<string, string>>;
 }
 
@@ -58,6 +70,11 @@ export interface WorkoutSet {
   exerciseId: string;
   /** position within the exercise in this workout */
   order: number;
+  /** Links a planned set and its drop stages; order is the logical set index. */
+  dropGroupOrder?: number;
+  /** 1-based index for additional drop stages; the main set has no index. */
+  dropIndex?: number;
+  dropGroupId?: string;
   weight: number | null;
   reps: number | null;
   done: boolean;

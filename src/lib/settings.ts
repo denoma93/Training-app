@@ -1,5 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type WorkoutTemplate } from './db';
+import { MAX_DROP_STAGES } from './dropSets';
+import { validSupersetPairs, type SupersetPair } from './supersets';
 
 export interface Settings {
   unit: 'kg' | 'lb';
@@ -108,8 +110,45 @@ export function normalizeWorkoutTemplates(value: unknown): WorkoutTemplate[] {
       template.setLayouts === null ||
       Array.isArray(template.setLayouts)
     ) return false;
-    return Object.values(template.setLayouts).every(
+    const exerciseIds = template.exerciseIds as string[];
+    const setLayouts = template.setLayouts as Record<string, unknown>;
+    if (!Object.values(setLayouts).every(
       (layout) => Array.isArray(layout) && layout.every((warmup) => typeof warmup === 'boolean'),
-    );
+    )) return false;
+
+    const dropLayouts = template.dropLayouts;
+    if (
+      dropLayouts !== undefined &&
+      (
+        typeof dropLayouts !== 'object' ||
+        dropLayouts === null ||
+        Array.isArray(dropLayouts) ||
+        !Object.entries(dropLayouts).every(([exerciseId, layout]) => {
+          const plannedLayout = setLayouts[exerciseId] as boolean[] | undefined;
+          return exerciseIds.includes(exerciseId) &&
+            Array.isArray(layout) &&
+            layout.every((count, index) =>
+              typeof count === 'number' &&
+              Number.isInteger(count) &&
+              count >= 0 &&
+              count <= MAX_DROP_STAGES &&
+              (count === 0 || plannedLayout?.[index] === false),
+            );
+        })
+      )
+    ) return false;
+
+    const supersetPairs = template.supersetPairs;
+    if (
+      supersetPairs !== undefined &&
+      (
+        !Array.isArray(supersetPairs) ||
+        !supersetPairs.every((pair) =>
+          Array.isArray(pair) && pair.length === 2 && pair.every((id) => typeof id === 'string'),
+        ) ||
+        !validSupersetPairs(exerciseIds, supersetPairs as SupersetPair[])
+      )
+    ) return false;
+    return true;
   });
 }

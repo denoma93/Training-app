@@ -3,6 +3,7 @@ import { CATALOG, type CatalogExercise } from './catalog';
 import { e1rm } from './stats';
 import { findPRs, isStalled, sessionBest, type PRKind } from './progression';
 import { cleanVariant, variantKey, variantLabel, type Variant } from './variations';
+import { workoutDurationMs } from './workoutTiming';
 
 const DAY = 86400000;
 
@@ -90,7 +91,7 @@ export function weeklyStats(data: Data, weeks: number, now = Date.now()): WeekSt
     const i = idx(w.startedAt);
     if (i < 0 || i >= weeks) continue;
     out[i].workouts++;
-    out[i].minutes += (w.endedAt - w.startedAt) / 60000;
+    out[i].minutes += workoutDurationMs(w) / 60000;
   }
   for (const s of data.sets) {
     if (!working(s)) continue;
