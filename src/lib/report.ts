@@ -2,20 +2,11 @@ import type { Exercise, Workout, WorkoutSet } from './db';
 import { MAJOR_MUSCLES, muscleShare, prTimeline, startOfWeek, type Data, type PREvent } from './analytics';
 import { headsForExercise, headsOfMuscle, type Head } from './anatomy';
 import { sessionBest } from './progression';
+import { workoutDurationMs } from './workoutTiming';
 
 const DAY = 86400000;
 const WEEK = 7 * DAY;
 const BASELINE_WEEKS = 4;
-const REPORT_HOUR = 18;
-
-/** Next local Sunday at 18:00, used to refresh report availability while the app is open. */
-export function nextWeeklyReportAt(now = Date.now()): number {
-  const next = new Date(now);
-  next.setDate(next.getDate() + ((7 - next.getDay()) % 7));
-  next.setHours(REPORT_HOUR, 0, 0, 0);
-  if (next.getTime() <= now) next.setDate(next.getDate() + 7);
-  return next.getTime();
-}
 
 const working = (s: WorkoutSet) => s.done && !s.warmup;
 const zero = () => Object.fromEntries(MAJOR_MUSCLES.map((m) => [m, 0])) as Record<string, number>;
@@ -23,7 +14,6 @@ const zero = () => Object.fromEntries(MAJOR_MUSCLES.map((m) => [m, 0])) as Recor
 interface SessionInfo {
   workout: Workout;
   sets: Record<string, number>;
-  exerciseIds: string[];
 }
 
 function sessions(data: Data, from: number, to: number): SessionInfo[] {
@@ -33,17 +23,14 @@ function sessions(data: Data, from: number, to: number): SessionInfo[] {
     .sort((a, b) => a.startedAt - b.startedAt)
     .map((w) => {
       const sets = zero();
-      const used = new Set<string>();
       for (const s of data.sets) {
         if (s.workoutId !== w.id || !working(s)) continue;
         const ex = byId.get(s.exerciseId);
         if (!ex) continue;
-        used.add(ex.id);
         for (const [m, f] of muscleShare(ex.muscle)) sets[m] += f;
       }
-      return { workout: w, sets, exerciseIds: w.exerciseIds.filter((id) => used.has(id)) };
-    })
-    .filter((s) => s.exerciseIds.length);
+      return { workout: w, sets };
+    });
 }
 
 function weekMuscles(ss: SessionInfo[]) {
@@ -86,7 +73,7 @@ export function usualWeek(data: Data, weekStart: number): Usual | null {
   return {
     weeks: weeks.length,
     workouts: avg((i) => weeks[i].length),
-    minutes: avg((i) => weeks[i].reduce((a, s) => a + (s.workout.endedAt! - s.workout.startedAt) / 60000, 0)),
+    minutes: avg((i) => weeks[i].reduce((a, s) => a + workoutDurationMs(s.workout) / 60000, 0)),
     sets: avg((i) => MAJOR_MUSCLES.reduce((a, m) => a + per[i].sets[m], 0)),
     muscleSets: Object.fromEntries(MAJOR_MUSCLES.map((m) => [m, avg((i) => per[i].sets[m])])),
     muscleFreq: Object.fromEntries(MAJOR_MUSCLES.map((m) => [m, Math.round(median(per.map((p) => p.freq[m])))])),
@@ -126,6 +113,13 @@ export interface Gain {
 
 export type Weakness = Gain;
 
+export interface WorkoutNote {
+  workoutId: string;
+  workoutName: string;
+  startedAt: number;
+  notes: string;
+}
+
 export interface WeeklyReport {
   weekStart: number;
   weekEnd: number;
@@ -136,6 +130,7 @@ export interface WeeklyReport {
   prs: PREvent[];
   gains: Gain[];
   weaknesses: Weakness[];
+  workoutNotes: WorkoutNote[];
   muscles: MuscleReport[];
   lacking: MuscleReport[];
   allGood: boolean;
@@ -233,25 +228,28 @@ export function weeklyReport(data: Data, weekStartTs: number): WeeklyReport | nu
     weekStart,
     weekEnd,
     workouts: ss.length,
-    minutes: ss.reduce((a, s) => a + (s.workout.endedAt! - s.workout.startedAt) / 60000, 0),
+    minutes: ss.reduce((a, s) => a + workoutDurationMs(s.workout) / 60000, 0),
     sets: MAJOR_MUSCLES.reduce((a, m) => a + sets[m], 0),
     usual,
     prs,
     gains: gains.slice(0, 6),
     weaknesses: weaknesses.slice(0, 6),
+    workoutNotes: ss.flatMap(({ workout }) => {
+      const notes = workout.notes?.trim();
+      return notes
+        ? [{ workoutId: workout.id, workoutName: workout.name?.trim() || 'Workout', startedAt: workout.startedAt, notes }]
+        : [];
+    }),
     muscles,
     lacking,
     allGood: lacking.length === 0,
   };
 }
 
-/** Current week's report becomes available Sunday at 18:00; otherwise use the latest completed week. */
+/** Prefer the current week's report as soon as it contains a completed workout. */
 export function latestReport(data: Data, now = Date.now()): WeeklyReport | null {
-  const date = new Date(now);
-  if (date.getDay() === 0 && date.getHours() >= REPORT_HOUR) {
-    const current = weeklyReport(data, now);
-    if (current) return current;
-  }
+  const current = weeklyReport(data, now);
+  if (current) return current;
   for (let i = 1; i <= 8; i++) {
     const r = weeklyReport(data, startOfWeek(now) - i * WEEK + DAY);
     if (r) return r;

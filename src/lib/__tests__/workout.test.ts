@@ -1,9 +1,22 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
-import { addExerciseToWorkout, addSet, addWarmupSet, finishWorkout, startWorkout, startWorkoutFromTemplate } from '../workout';
-import { e1rm, exerciseHistory, lastSession, latestTopSets, summarize } from '../stats';
+import {
+  addExerciseToWorkout,
+  addSet,
+  addWarmupSet,
+  finishWorkout,
+  replaceExerciseInWorkout,
+  setWorkoutTimes,
+  setWorkoutTimingEnabled,
+  startWorkout,
+  startWorkoutFromTemplate,
+  workoutHasWeightRepChanges,
+} from '../workout';
+import { e1rm, exerciseHistory, lastSession, latestTopSets, summarize, volume } from '../stats';
+import { weeklyStats } from '../analytics';
 import { parseVideo, youtubeId, instagramId } from '../video';
+import { workoutDurationMs } from '../workoutTiming';
 
 async function logWorkout(exerciseId: string, sets: [number, number][]) {
   const wid = await startWorkout();
@@ -86,6 +99,65 @@ describe('workouts', () => {
     expect(sets.every((set) => set.weight == null && set.reps == null && !set.done)).toBe(true);
   });
 
+  it('creates planned drop stages and counts each stage in workout statistics', async () => {
+    const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
+    const wid = await startWorkoutFromTemplate({
+      id: 'superset-drop',
+      name: 'Superset and drop set',
+      exerciseIds: [bench, squat],
+      setLayouts: { [bench]: [false, false], [squat]: [false] },
+      dropLayouts: { [bench]: [1, 0], [squat]: [0] },
+      supersetPairs: [[bench, squat]],
+    });
+
+    const workout = (await db.workouts.get(wid))!;
+    expect(workout.supersetPairs).toEqual([[bench, squat]]);
+    const benchSets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    expect(benchSets).toHaveLength(3);
+    expect(benchSets[0].dropGroupOrder).toBe(0);
+    expect(benchSets[1].dropIndex).toBe(1);
+
+    for (const [index, set] of benchSets.entries()) {
+      await db.sets.update(set.id, { weight: 100 - index * 10, reps: 8, done: true });
+    }
+    const squatSet = await db.sets.where('[workoutId+exerciseId]').equals([wid, squat]).first();
+    await db.sets.update(squatSet!.id, { weight: 80, reps: 8, done: true });
+    await finishWorkout(wid);
+
+    const sets = await db.sets.where('workoutId').equals(wid).toArray();
+    const stats = weeklyStats({
+      workouts: [(await db.workouts.get(wid))!],
+      sets,
+      exercises: await db.exercises.toArray(),
+    }, 1)[0];
+    expect(stats.sets).toBe(4);
+    expect(stats.volume).toBe(volume(sets));
+  });
+
+  it('replaces an exercise in the active workout and keeps its logged sets on the replacement', async () => {
+    const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
+    const dumbbellFly = (await db.exercises.where('name').equals('Dumbbell Fly').first())!.id;
+    const wid = await startWorkoutFromTemplate({
+      id: 'chest-plan',
+      name: 'Chest',
+      exerciseIds: [bench, squat],
+      setLayouts: { [bench]: [false], [squat]: [false] },
+      supersetPairs: [[bench, squat]],
+    });
+    const [benchSet] = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).toArray();
+    await db.sets.update(benchSet.id, { weight: 24, reps: 10, done: true });
+
+    await replaceExerciseInWorkout(wid, bench, dumbbellFly);
+
+    const workout = (await db.workouts.get(wid))!;
+    expect(workout.exerciseIds).toEqual([dumbbellFly, squat]);
+    expect(workout.supersetPairs).toEqual([[dumbbellFly, squat]]);
+    expect(await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).count()).toBe(0);
+    expect(await db.sets.where('[workoutId+exerciseId]').equals([wid, dumbbellFly]).toArray()).toMatchObject([
+      { weight: 24, reps: 10, done: true },
+    ]);
+  });
+
   it('finishing drops unchecked sets and records duration', async () => {
     const wid = await startWorkout();
     await addExerciseToWorkout(wid, bench);
@@ -96,6 +168,67 @@ describe('workouts', () => {
     const w = await db.workouts.get(wid);
     expect(w?.endedAt).toBeGreaterThanOrEqual(w!.startedAt);
     expect(await db.sets.where('workoutId').equals(wid).count()).toBe(1);
+  });
+
+  it('saves an optional note when a workout is finished', async () => {
+    const wid = await startWorkout();
+    await finishWorkout(wid, { notes: 'Felt strong today.' });
+
+    expect((await db.workouts.get(wid))?.notes).toBe('Felt strong today.');
+  });
+
+  it('counts only the intervals when workout timing is enabled', async () => {
+    const wid = await startWorkout();
+    const startedAt = (await db.workouts.get(wid))!.startedAt;
+    await setWorkoutTimingEnabled(wid, false, startedAt + 1000);
+    await setWorkoutTimingEnabled(wid, true, startedAt + 5000);
+
+    const resumed = (await db.workouts.get(wid))!;
+    expect(workoutDurationMs(resumed, startedAt + 9000)).toBe(5000);
+
+    await setWorkoutTimingEnabled(wid, false, startedAt + 11000);
+    expect(workoutDurationMs((await db.workouts.get(wid))!, startedAt + 20000)).toBe(7000);
+  });
+
+  it('asks before reusing previous weight and reps when the workout is unchanged', async () => {
+    const previousId = await logWorkout(bench, [[60, 10], [70, 8], [80, 5]]);
+    const previous = (await db.workouts.get(previousId))!;
+    await setWorkoutTimes(previousId, previous.startedAt - 60_000, previous.endedAt! - 60_000);
+
+    const wid = await startWorkout();
+    await addExerciseToWorkout(wid, bench);
+    expect(await workoutHasWeightRepChanges(wid)).toBe(false);
+
+    const current = await db.sets.where('workoutId').equals(wid).sortBy('order');
+    await db.sets.update(current[0].id, { weight: 60, reps: 10 });
+    expect(await workoutHasWeightRepChanges(wid)).toBe(false);
+    await db.sets.update(current[0].id, { weight: 61 });
+    expect(await workoutHasWeightRepChanges(wid)).toBe(true);
+
+    await db.sets.update(current[0].id, { weight: null, reps: null });
+    await finishWorkout(wid, { unchangedSets: 'copy-previous', preserveExerciseIds: true });
+    const finished = await db.sets.where('workoutId').equals(wid).sortBy('order');
+    expect(finished.map(({ weight, reps, done }) => [weight, reps, done])).toEqual([
+      [60, 10, true],
+      [70, 8, true],
+      [80, 5, true],
+    ]);
+  });
+
+  it('completes an unchanged workout without counting its previous sets when declined', async () => {
+    const previousId = await logWorkout(bench, [[60, 10], [70, 8], [80, 5]]);
+    const previous = (await db.workouts.get(previousId))!;
+    await setWorkoutTimes(previousId, previous.startedAt - 60_000, previous.endedAt! - 60_000);
+
+    const wid = await startWorkout();
+    await addExerciseToWorkout(wid, bench);
+    await finishWorkout(wid, { unchangedSets: 'discard', preserveExerciseIds: true });
+
+    const workout = (await db.workouts.get(wid))!;
+    expect(workout.endedAt).toBeGreaterThanOrEqual(workout.startedAt);
+    expect(workout.exerciseIds).toEqual([bench]);
+    expect(await db.sets.where('workoutId').equals(wid).count()).toBe(0);
+    expect(await exerciseHistory(bench)).toHaveLength(1);
   });
 
   it('filled-in sets count as done without ticking them', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Exercise, Workout, WorkoutSet } from '../db';
 import { startOfWeek, type Data } from '../analytics';
-import { latestReport, nextWeeklyReportAt, weeklyReport } from '../report';
+import { latestReport, weeklyReport } from '../report';
 
 const DAY = 86400000;
 // "Now" is a Wednesday; last week = the Mon–Sun before it.
@@ -48,26 +48,65 @@ function build(lastWeekSkips: boolean): Data {
 }
 
 describe('weekly report', () => {
-  it('makes the current week available at Sunday 18:00, but not before', () => {
+  it('makes the current week available as soon as it has a completed workout', () => {
     const data = build(false);
     add(data, THIS_WEEK + DAY + 9 * 3600000, 'Arms', [['Barbell Curl', 3]]);
-    const sunday = new Date(THIS_WEEK);
-    sunday.setDate(sunday.getDate() + 6);
-    sunday.setHours(18, 0, 0, 0);
-    const release = sunday.getTime();
-
-    expect(latestReport(data, release - 1)?.weekStart).toBe(LAST_WEEK);
-    expect(latestReport(data, release)?.weekStart).toBe(THIS_WEEK);
+    expect(latestReport(data, NOW)?.weekStart).toBe(THIS_WEEK);
   });
 
-  it('schedules the next local Sunday at 18:00', () => {
-    const sunday = new Date(THIS_WEEK);
-    sunday.setDate(sunday.getDate() + 6);
-    sunday.setHours(17, 0, 0, 0);
-    const release = new Date(nextWeeklyReportAt(sunday.getTime()));
-    expect(release.getDay()).toBe(0);
-    expect(release.getHours()).toBe(18);
-    expect(release.getDate()).toBe(sunday.getDate());
+  it('counts a completed workout without set updates but excludes its untimed duration', () => {
+    const data = build(false);
+    data.workouts.push({
+      id: 'no-changes',
+      startedAt: THIS_WEEK + DAY,
+      endedAt: THIS_WEEK + DAY + 3600000,
+      timingEnabled: false,
+      timedDurationMs: 0,
+      exerciseIds: ['Barbell Curl'],
+    });
+
+    const report = weeklyReport(data, THIS_WEEK)!;
+    expect(report.workouts).toBe(1);
+    expect(report.minutes).toBe(0);
+    expect(report.sets).toBe(0);
+  });
+
+  it('includes notes only from completed workouts in the selected week', () => {
+    const data = build(false);
+    data.workouts.push(
+      {
+        id: 'workout-note',
+        name: 'Upper',
+        startedAt: THIS_WEEK + DAY,
+        endedAt: THIS_WEEK + DAY + 3600000,
+        exerciseIds: [],
+        notes: 'Felt strong today.',
+      },
+      {
+        id: 'unfinished-note',
+        name: 'Unfinished',
+        startedAt: THIS_WEEK + 2 * DAY,
+        exerciseIds: [],
+        notes: 'Should not appear.',
+      },
+      {
+        id: 'previous-week-note',
+        name: 'Previous week',
+        startedAt: LAST_WEEK + DAY,
+        endedAt: LAST_WEEK + DAY + 3600000,
+        exerciseIds: [],
+        notes: 'Outside the selected week.',
+      },
+    );
+
+    expect(weeklyReport(data, THIS_WEEK)?.workoutNotes).toEqual([
+      {
+        workoutId: 'workout-note',
+        workoutName: 'Upper',
+        startedAt: THIS_WEEK + DAY,
+        notes: 'Felt strong today.',
+      },
+    ]);
   });
 
   it('flags triceps hit once instead of the usual twice', () => {

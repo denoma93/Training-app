@@ -1,6 +1,8 @@
-import { db, uid, type WorkoutTemplate } from './db';
+import { db, uid, type Exercise, type WorkoutTemplate } from './db';
 import { syncSeasonConfig } from './seasonStorage';
 import { normalizeWorkoutTemplates } from './settings';
+import { MAX_DROP_STAGES } from './dropSets';
+import { validSupersetPairs } from './supersets';
 
 export const WEEKDAYS = [
   { id: 'monday', label: 'Monday' },
@@ -13,9 +15,28 @@ export const WEEKDAYS = [
 ] as const;
 
 export type Weekday = typeof WEEKDAYS[number]['id'];
-export type CardioVariant = 'fasted' | 'morning' | 'evening' | 'post-workout';
+export const MAX_MEALS_PER_DAY = 12;
+export const MAX_MEAL_OPTIONS = 20;
+export const MAX_MEAL_INGREDIENTS = 30;
+
+export interface MealIngredient {
+  id: string;
+  name: string;
+  amount: string;
+  unit: string;
+}
+export interface MealOption {
+  id: string;
+  name: string;
+  ingredients: MealIngredient[];
+  instructions: string;
+}
+export interface MealPlanSlot {
+  id: string;
+  name: string;
+  options: MealOption[];
+}
 export interface CardioDayPlan {
-  variant: CardioVariant;
   minutes: number;
 }
 export interface WeeklyPlan {
@@ -24,6 +45,7 @@ export interface WeeklyPlan {
   workouts: WorkoutTemplate[];
   gymDays: Partial<Record<Weekday, string>>;
   cardioDays: Partial<Record<Weekday, CardioDayPlan>>;
+  mealSlots: MealPlanSlot[];
 }
 export interface ArchivedWeeklyPlan extends WeeklyPlan {
   archivedAt: number;
@@ -31,11 +53,97 @@ export interface ArchivedWeeklyPlan extends WeeklyPlan {
 
 export const CURRENT_WEEKLY_PLAN_KEY = 'currentWeeklyPlan';
 const HISTORY_KEY = 'archivedWeeklyPlans';
-const CARDIO_VARIANTS: CardioVariant[] = ['fasted', 'morning', 'evening', 'post-workout'];
 const WEEKDAY_IDS = WEEKDAYS.map(({ id }) => id);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeMealSlots(value: unknown): MealPlanSlot[] {
+  if (!Array.isArray(value)) return [];
+  const mealIds = new Set<string>();
+  return value.slice(0, MAX_MEALS_PER_DAY).flatMap((item): MealPlanSlot[] => {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || mealIds.has(item.id)) return [];
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name) return [];
+    mealIds.add(item.id);
+
+    const optionIds = new Set<string>();
+    const options = Array.isArray(item.options)
+      ? item.options.slice(0, MAX_MEAL_OPTIONS).flatMap((option): MealOption[] => {
+          if (!isRecord(option) || typeof option.id !== 'string' || !option.id || optionIds.has(option.id)) return [];
+          const optionName = typeof option.name === 'string' ? option.name.trim() : '';
+          if (!optionName) return [];
+          optionIds.add(option.id);
+          const ingredientIds = new Set<string>();
+          const ingredients = Array.isArray(option.ingredients)
+            ? option.ingredients.slice(0, MAX_MEAL_INGREDIENTS).flatMap((ingredient): MealIngredient[] => {
+                if (!isRecord(ingredient) || typeof ingredient.id !== 'string' || !ingredient.id || ingredientIds.has(ingredient.id)) return [];
+                if (
+                  typeof ingredient.name !== 'string' ||
+                  typeof ingredient.amount !== 'string' ||
+                  typeof ingredient.unit !== 'string'
+                ) return [];
+                ingredientIds.add(ingredient.id);
+                return [{
+                  id: ingredient.id,
+                  name: ingredient.name.trim(),
+                  amount: ingredient.amount.trim(),
+                  unit: ingredient.unit.trim(),
+                }];
+              })
+            : [];
+          return [{
+            id: option.id,
+            name: optionName,
+            ingredients,
+            instructions: typeof option.instructions === 'string' ? option.instructions : '',
+          }];
+        })
+      : [];
+    return [{ id: item.id, name, options }];
+  });
+}
+
+function validateMealSlots(meals: MealPlanSlot[]) {
+  if (!Array.isArray(meals) || meals.length > MAX_MEALS_PER_DAY) return false;
+  const mealIds = new Set<string>();
+  for (const meal of meals) {
+    if (!meal.id || mealIds.has(meal.id) || !meal.name.trim() || meal.name.length > 60 || meal.options.length > MAX_MEAL_OPTIONS) return false;
+    mealIds.add(meal.id);
+    const optionIds = new Set<string>();
+    for (const option of meal.options) {
+      if (
+        !option.id ||
+        optionIds.has(option.id) ||
+        !option.name.trim() ||
+        option.name.length > 100 ||
+        typeof option.instructions !== 'string' ||
+        option.instructions.length > 5000 ||
+        option.ingredients.length > MAX_MEAL_INGREDIENTS
+      ) return false;
+      optionIds.add(option.id);
+      const ingredientIds = new Set<string>();
+      for (const ingredient of option.ingredients) {
+        if (
+          !ingredient.id ||
+          ingredientIds.has(ingredient.id) ||
+          !ingredient.name.trim() ||
+          ingredient.name.length > 100 ||
+          !ingredient.amount.trim() ||
+          ingredient.amount.length > 40 ||
+          !ingredient.unit.trim() ||
+          ingredient.unit.length > 30
+        ) return false;
+        ingredientIds.add(ingredient.id);
+      }
+    }
+  }
+  return true;
+}
+
+export function isValidMealPlanSlots(meals: MealPlanSlot[]): boolean {
+  return validateMealSlots(meals);
 }
 
 function normalizePlan(value: unknown): WeeklyPlan | null {
@@ -52,12 +160,11 @@ function normalizePlan(value: unknown): WeeklyPlan | null {
       const cardio = value.cardioDays[day];
       if (
         isRecord(cardio) &&
-        CARDIO_VARIANTS.includes(cardio.variant as CardioVariant) &&
         Number.isInteger(cardio.minutes) &&
         (cardio.minutes as number) > 0 &&
         (cardio.minutes as number) <= 600
       ) {
-        cardioDays[day] = { variant: cardio.variant as CardioVariant, minutes: cardio.minutes as number };
+        cardioDays[day] = { minutes: cardio.minutes as number };
       }
     }
   }
@@ -67,6 +174,7 @@ function normalizePlan(value: unknown): WeeklyPlan | null {
     workouts: normalizeWorkoutTemplates(value.workouts),
     gymDays,
     cardioDays,
+    mealSlots: normalizeMealSlots(value.mealSlots),
   };
 }
 
@@ -85,7 +193,7 @@ export function weekdayForDate(date: string): Weekday {
 }
 
 export function createWeeklyPlan(name = 'My Plan', workouts: WorkoutTemplate[] = []): WeeklyPlan {
-  return { id: uid(), name, workouts, gymDays: {}, cardioDays: {} };
+  return { id: uid(), name, workouts, gymDays: {}, cardioDays: {}, mealSlots: [] };
 }
 
 export async function getCurrentWeeklyPlan(): Promise<WeeklyPlan | null> {
@@ -105,7 +213,7 @@ export async function getArchivedWeeklyPlans(): Promise<ArchivedWeeklyPlan[]> {
   return normalizeArchived((await db.settings.get(HISTORY_KEY))?.value);
 }
 
-export async function saveWeeklyPlan(plan: WeeklyPlan): Promise<void> {
+export async function saveWeeklyPlan(plan: WeeklyPlan, exercisesToSave: Exercise[] = []): Promise<void> {
   const name = plan.name.trim();
   if (!name || name.length > 60) throw new Error('Plan name must be between 1 and 60 characters.');
   for (const [day, workoutId] of Object.entries(plan.gymDays)) {
@@ -116,11 +224,13 @@ export async function saveWeeklyPlan(plan: WeeklyPlan): Promise<void> {
   for (const [day, cardio] of Object.entries(plan.cardioDays)) {
     if (
       !WEEKDAY_IDS.includes(day as Weekday) ||
-      !CARDIO_VARIANTS.includes(cardio.variant) ||
       !Number.isInteger(cardio.minutes) ||
       cardio.minutes < 1 ||
       cardio.minutes > 600
-    ) throw new Error('Cardio needs a valid weekday, variant, and duration between 1 and 600 minutes.');
+    ) throw new Error('Cardio needs a valid weekday and duration between 1 and 600 minutes.');
+  }
+  if (!validateMealSlots(plan.mealSlots ?? [])) {
+    throw new Error('Nutrition plan entries need valid names and complete ingredient amounts and units.');
   }
   const workoutIds = new Set<string>();
   for (const workout of plan.workouts) {
@@ -131,9 +241,26 @@ export async function saveWeeklyPlan(plan: WeeklyPlan): Promise<void> {
       workout.name.length > 80 ||
       workout.exerciseIds.length === 0
     ) throw new Error('Each workout needs a unique ID, a name, and at least one exercise.');
+    if (
+      workout.dropLayouts &&
+      Object.entries(workout.dropLayouts).some(([exerciseId, layout]) =>
+        !workout.exerciseIds.includes(exerciseId) ||
+        !Array.isArray(layout) ||
+        layout.some((count, index) =>
+          !Number.isInteger(count) ||
+          count < 0 ||
+          count > MAX_DROP_STAGES ||
+          (count > 0 && workout.setLayouts[exerciseId]?.[index] !== false),
+        ),
+      )
+    ) throw new Error(`Drop-set layouts in "${workout.name}" are invalid.`);
+    if (workout.supersetPairs && !validSupersetPairs(workout.exerciseIds, workout.supersetPairs)) {
+      throw new Error(`Superset groups in "${workout.name}" must use adjacent exercises.`);
+    }
     workoutIds.add(workout.id);
   }
-  await db.transaction('rw', db.settings, async () => {
+  await db.transaction('rw', [db.settings, db.exercises], async () => {
+    if (exercisesToSave.length) await db.exercises.bulkPut(exercisesToSave);
     const legacyRow = await db.settings.get('workoutTemplates');
     const legacyWorkouts = normalizeWorkoutTemplates(legacyRow?.value);
     const normalized = normalizePlan({ ...plan, name });
@@ -157,15 +284,6 @@ export async function saveWeeklyPlan(plan: WeeklyPlan): Promise<void> {
     if (legacyRow) await db.settings.put({ key: 'workoutTemplates', value: [] });
     await syncSeasonConfig({ weeklyPlan: normalized });
   });
-}
-
-export function formatCardioVariant(variant: CardioVariant): string {
-  return {
-    fasted: 'Fasted',
-    morning: 'Morning',
-    evening: 'Evening',
-    'post-workout': 'Post workout',
-  }[variant];
 }
 
 export function workoutTemplateForDay(plan: WeeklyPlan | null, day: Weekday) {

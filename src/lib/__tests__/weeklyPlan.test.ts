@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
 import { createWeeklyPlan, getArchivedWeeklyPlans, getCurrentWeeklyPlan, saveWeeklyPlan, weekdayForDate } from '../weeklyPlan';
+import { moveSupersetBlock, supersetBlocks, validSupersetPairs } from '../supersets';
 
 describe('weekly plan', () => {
   beforeEach(async () => {
@@ -16,7 +17,7 @@ describe('weekly plan', () => {
     await saveWeeklyPlan(first);
 
     const next = createWeeklyPlan('Next');
-    next.cardioDays.friday = { variant: 'post-workout', minutes: 25 };
+    next.cardioDays.friday = { minutes: 25 };
     await saveWeeklyPlan(next);
 
     expect(await getCurrentWeeklyPlan()).toEqual(next);
@@ -30,6 +31,84 @@ describe('weekly plan', () => {
 
     expect((await getCurrentWeeklyPlan())?.name).toBe('Updated');
     expect(await getArchivedWeeklyPlans()).toEqual([]);
+  });
+
+  it('keeps minutes and ignores legacy cardio variants when loading a plan', async () => {
+    await db.settings.put({
+      key: 'currentWeeklyPlan',
+      value: {
+        id: 'legacy-plan',
+        name: 'Legacy plan',
+        workouts: [],
+        gymDays: {},
+        cardioDays: { friday: { variant: 'post-workout', minutes: 25 } },
+      },
+    });
+
+    expect(await getCurrentWeeklyPlan()).toMatchObject({
+      cardioDays: { friday: { minutes: 25 } },
+    });
+    expect((await getCurrentWeeklyPlan())?.cardioDays.friday).not.toHaveProperty('variant');
+  });
+
+  it('saves drop-set layouts and adjacent superset links in a plan', async () => {
+    const plan = createWeeklyPlan('Superset plan');
+    plan.workouts = [{
+      id: 'upper',
+      name: 'Upper',
+      exerciseIds: ['row', 'press'],
+      setLayouts: { row: [false, false], press: [false] },
+      dropLayouts: { row: [2, 0], press: [0] },
+      supersetPairs: [['row', 'press']],
+    }];
+    await saveWeeklyPlan(plan);
+
+    expect((await getCurrentWeeklyPlan())?.workouts).toEqual(plan.workouts);
+  });
+
+  it('saves meal slots with recipe alternatives, ingredients, amounts, and instructions', async () => {
+    const plan = createWeeklyPlan('Nutrition');
+    plan.mealSlots = [{
+      id: 'lunch',
+      name: 'Lunch',
+      options: [{
+        id: 'chicken-bowl',
+        name: 'Chicken bowl',
+        ingredients: [
+          { id: 'chicken', name: 'Chicken', amount: '150', unit: 'g' },
+          { id: 'rice', name: 'Rice', amount: '1', unit: 'dl' },
+        ],
+        instructions: 'Boil the rice and pan-fry the chicken.',
+      }],
+    }];
+    await saveWeeklyPlan(plan);
+
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual(plan.mealSlots);
+  });
+
+  it('rejects incomplete ingredient amounts in a meal plan', async () => {
+    const plan = createWeeklyPlan('Incomplete nutrition');
+    plan.mealSlots = [{
+      id: 'breakfast',
+      name: 'Breakfast',
+      options: [{
+        id: 'oats',
+        name: 'Oats',
+        ingredients: [{ id: 'oats-ingredient', name: 'Oats', amount: '', unit: 'g' }],
+        instructions: '',
+      }],
+    }];
+
+    await expect(saveWeeklyPlan(plan)).rejects.toThrow(/Nutrition plan/);
+  });
+
+  it('keeps superset exercises together when reordering workout blocks', () => {
+    const ids = ['a', 'b', 'c'];
+    const pairs: [string, string][] = [['b', 'c']];
+    expect(validSupersetPairs(ids, pairs)).toBe(true);
+    expect(supersetBlocks(ids, pairs)).toEqual([['a'], ['b', 'c']]);
+    expect(moveSupersetBlock(ids, pairs, 'c', -1)).toEqual(['b', 'c', 'a']);
+    expect(validSupersetPairs(ids, [['a', 'c']])).toBe(false);
   });
 
   it('moves legacy saved workouts into a plan and clears the separate list', async () => {

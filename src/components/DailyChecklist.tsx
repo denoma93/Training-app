@@ -45,6 +45,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
   const activeSeason = seasonState?.profiles.find((profile) => profile.id === seasonState.activeSeasonId);
   const prep = activeSeason ? prepProgress(activeSeason, day) : null;
   const cardioPlan = currentPlan?.cardioDays[weekday];
+  const mealSlots = currentPlan?.mealSlots ?? [];
   const gymTemplate = workoutTemplateForDay(currentPlan ?? null, weekday);
   const plannedGymId = currentPlan?.gymDays[weekday];
   const enabledTasks = tasks.filter((task) =>
@@ -97,6 +98,15 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
         ? [...new Set([...current.completedIds, id])]
         : current.completedIds.filter((completedId) => completedId !== id),
     }));
+  }
+
+  function chooseMeal(mealId: string, optionId: string) {
+    updateEntry((current) => {
+      const mealChoices = { ...current.mealChoices };
+      if (optionId) mealChoices[mealId] = optionId;
+      else delete mealChoices[mealId];
+      return { ...current, mealChoices };
+    });
   }
 
   async function beginWorkout() {
@@ -184,6 +194,44 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
 
   const content = (
     <>
+      {mealSlots.length > 0 && (
+        <section className="card daily-meal-plan">
+          <h2>Today's meal plan</h2>
+          {mealSlots.map((meal) => {
+            const selected = meal.options.find((option) => option.id === entry.mealChoices[meal.id]);
+            return (
+              <div className="daily-meal-slot" key={meal.id}>
+                <label>
+                  {meal.name}
+                  <select
+                    aria-label={`Choose ${meal.name}`}
+                    value={selected?.id ?? ''}
+                    disabled={!meal.options.length}
+                    onChange={(event) => chooseMeal(meal.id, event.target.value)}
+                  >
+                    <option value="">{meal.options.length ? 'Choose a meal option' : 'Add options in My Plan'}</option>
+                    {meal.options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                  </select>
+                </label>
+                {selected && (
+                  <div className="daily-meal-details">
+                    {selected.ingredients.length > 0 && (
+                      <ul>
+                        {selected.ingredients.map((ingredient) => (
+                          <li key={ingredient.id}>
+                            <strong>{ingredient.name}</strong> · {ingredient.amount} {ingredient.unit}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {selected.instructions && <p>{selected.instructions}</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
       <div className="daily-task-list">{pendingTasks.map(renderTask)}</div>
       {enabledTasks.length === 0 && <p className="muted center">Your list is empty. Add tasks using Edit.</p>}
       {allDone && <p className="daily-complete" role="status">Everything is done for today! The list resets tomorrow.</p>}

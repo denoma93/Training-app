@@ -29,6 +29,11 @@ describe('suggestNext (double progression)', () => {
     const s = suggestNext([set(40, 10, { warmup: true }), set(100, 5), set(100, 5)], { repMin: 3, repMax: 5, increment: 5 }, 'kg')!;
     expect(s).toMatchObject({ kind: 'increase', weight: 105, reps: 3 });
   });
+  it('progresses within an exercise-specific target range', () => {
+    const target = { repMin: 6, repMax: 8 };
+    expect(suggestNext([set(80, 7)], target, 'kg')).toMatchObject({ kind: 'reps', weight: 80, reps: 8 });
+    expect(suggestNext([set(80, 8)], target, 'kg')).toMatchObject({ kind: 'increase', weight: 82.5, reps: 6 });
+  });
   it('handles bodyweight and empty history', () => {
     expect(suggestNext([set(null, 10), set(null, 8)], {}, 'kg')).toMatchObject({ kind: 'reps', weight: null, reps: 9 });
     expect(suggestNext([], bench, 'kg')).toBeNull();

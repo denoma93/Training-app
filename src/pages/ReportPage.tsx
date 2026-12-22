@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { startOfWeek } from '../lib/analytics';
-import { latestReport, weeklyReport, type WeeklyReport } from '../lib/report';
-import { fmtNum } from '../lib/format';
+import { weeklyReport, type WeeklyReport } from '../lib/report';
+import { fmtNum, formatDate } from '../lib/format';
 import { PR_LABEL } from '../lib/progression';
 import { setSetting, useSettings } from '../lib/settings';
 import { useAllData } from '../lib/useData';
@@ -28,7 +28,7 @@ export default function ReportPage() {
   const data = useAllData();
   const seasonState = useLiveQuery(getSeasonState, []);
   const w = params.get('w');
-  const report = data ? (w ? weeklyReport(data, Number(w)) : latestReport(data)) : undefined;
+  const report = data ? weeklyReport(data, w ? Number(w) : Date.now()) : undefined;
   const coachWeekKey = report ? String(report.weekStart) : '';
   const savedCoachChanges = coachChanges[coachWeekKey] ?? '';
 
@@ -54,7 +54,7 @@ export default function ReportPage() {
   }, []);
 
   if (!data) return null;
-  const weekStart = report?.weekStart ?? (w ? Number(w) : startOfWeek(Date.now()) - 7 * DAY);
+  const weekStart = report?.weekStart ?? (w ? Number(w) : startOfWeek(Date.now()));
   const activeSeason = seasonState?.profiles.find((profile) => profile.id === seasonState.activeSeasonId);
   const prepReport = activeSeason ? prepReportProgress(activeSeason, today) : null;
   const go = (delta: number) => setParams({ w: String(startOfWeek(weekStart + delta * 7 * DAY + DAY)) });
@@ -112,6 +112,21 @@ export default function ReportPage() {
       ) : (
         <>
           <ReportTime report={report} />
+          <section className="card">
+            <h2 className="section-title flush">Notes from this week's workouts</h2>
+            {report.workoutNotes.length ? (
+              <ul className="list">
+                {report.workoutNotes.map((entry) => (
+                  <li key={entry.workoutId}>
+                    <strong>{entry.workoutName} · {formatDate(entry.startedAt)}</strong>
+                    <p className="notes-view">{entry.notes}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small">No workout notes this week.</p>
+            )}
+          </section>
           <CoachMeasurements today={today} />
 
           <section className="card">

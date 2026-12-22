@@ -1,21 +1,42 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
 import { db, uid, type Exercise, type WorkoutTemplate } from '../lib/db';
 import { useSettings } from '../lib/settings';
+import { MAX_COACH_PLAN_FILE_SIZE, parseCoachPlan, prepareCoachPlanImport, type CoachPlanImportPreview } from '../lib/coachPlan';
 import {
   createWeeklyPlan,
-  formatCardioVariant,
   getArchivedWeeklyPlans,
   getCurrentWeeklyPlan,
+  MAX_MEALS_PER_DAY,
+  MAX_MEAL_OPTIONS,
+  MAX_MEAL_INGREDIENTS,
   saveWeeklyPlan,
   WEEKDAYS,
-  type CardioVariant,
+  type MealIngredient,
+  type MealOption,
+  type MealPlanSlot,
   type WeeklyPlan,
   type Weekday,
 } from '../lib/weeklyPlan';
 import { Sheet } from '../components/Sheet';
+import { MAX_DROP_STAGES } from '../lib/dropSets';
+import {
+  isSupersetPair,
+  moveSupersetBlock,
+  supersetLabel,
+  supersetBlocks,
+  toggleSupersetPair,
+} from '../lib/supersets';
+
+type PlanSection = 'training' | 'nutrition';
+type PlanEditorMode = 'create' | 'edit' | 'new';
+interface EditingPlan {
+  plan: WeeklyPlan;
+  section: PlanSection;
+  mode: PlanEditorMode;
+}
 
 export default function HistoryPage() {
   const { workoutTemplates } = useSettings();
@@ -23,58 +44,183 @@ export default function HistoryPage() {
   const archivedPlans = useLiveQuery(getArchivedWeeklyPlans, []);
   const [selectedArchive, setSelectedArchive] = useState('');
   const [showPreviousPlans, setShowPreviousPlans] = useState(false);
-  const [editingPlan, setEditingPlan] = useState<WeeklyPlan | undefined>(undefined);
+  const [editingPlan, setEditingPlan] = useState<EditingPlan | null>(null);
+  const coachFileRef = useRef<HTMLInputElement>(null);
+  const coachImportSection = useRef<PlanSection>('training');
+  const [coachPreview, setCoachPreview] = useState<(CoachPlanImportPreview & { fileName: string }) | null>(null);
+  const [coachImportStatus, setCoachImportStatus] = useState<{ section: PlanSection; message: string; error: boolean } | null>(null);
+  const [importingCoachPlan, setImportingCoachPlan] = useState(false);
   const selectedHistoricalPlan = archivedPlans?.find((plan) => plan.id === selectedArchive);
+  const hasTrainingPlan = currentPlan !== undefined && currentPlan !== null &&
+    (Object.keys(currentPlan.gymDays).length > 0 || Object.keys(currentPlan.cardioDays).length > 0);
+  const hasNutritionPlan = !!currentPlan?.mealSlots.length;
 
-  function openPlanEditor() {
-    const plan = currentPlan ?? createWeeklyPlan();
-    const workouts = new Map([...workoutTemplates, ...plan.workouts].map((workout) => [workout.id, workout]));
-    setEditingPlan({ ...plan, workouts: [...workouts.values()] });
-  }
-
-  function openNewPlanEditor() {
-    const plan = createWeeklyPlan();
-    const workouts = currentPlan?.workouts ?? workoutTemplates;
-    setEditingPlan({ ...plan, workouts: structuredClone(workouts) });
+  function openPlanEditor(section: PlanSection, mode: PlanEditorMode) {
+    const base = currentPlan ?? createWeeklyPlan('My Plan', workoutTemplates);
+    const workouts = [...new Map([...workoutTemplates, ...base.workouts].map((workout) => [workout.id, workout])).values()];
+    const plan = {
+      ...base,
+      ...(mode === 'new'
+        ? {
+            id: uid(),
+            ...(section === 'training'
+              ? { gymDays: {}, cardioDays: {} }
+              : { mealSlots: [] }),
+          }
+        : {}),
+      workouts: structuredClone(workouts),
+    };
+    setEditingPlan({ plan, section, mode });
   }
 
   async function savePlan(plan: WeeklyPlan) {
     await saveWeeklyPlan(plan);
-    setEditingPlan(undefined);
+    setEditingPlan(null);
+  }
+
+  function chooseCoachPlanFile(section: PlanSection) {
+    coachImportSection.current = section;
+    setCoachImportStatus(null);
+    setCoachPreview(null);
+    coachFileRef.current?.click();
+  }
+
+  async function handleCoachPlanFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const section = coachImportSection.current;
+    try {
+      if (file.size > MAX_COACH_PLAN_FILE_SIZE) throw new Error('Coach plan files must be smaller than 1 MB.');
+      const coachPlan = parseCoachPlan(await file.text());
+      if (coachPlan.section !== section) {
+        throw new Error(`This file contains a ${coachPlan.section} plan. Choose Import from Coach in the ${coachPlan.section} plan section.`);
+      }
+      const basePlan = currentPlan ?? createWeeklyPlan(coachPlan.name, workoutTemplates);
+      const prepared = prepareCoachPlanImport(coachPlan, basePlan, await db.exercises.toArray());
+      setCoachPreview({ ...prepared, fileName: file.name });
+    } catch (reason) {
+      setCoachImportStatus({
+        section,
+        message: reason instanceof Error ? reason.message : String(reason),
+        error: true,
+      });
+    }
+  }
+
+  async function confirmCoachPlanImport() {
+    if (!coachPreview) return;
+    setImportingCoachPlan(true);
+    try {
+      await saveWeeklyPlan(coachPreview.plan, coachPreview.exercisesToSave);
+      setCoachImportStatus({
+        section: coachPreview.section,
+        message: `${coachPreview.sourceName} imported successfully.`,
+        error: false,
+      });
+      setCoachPreview(null);
+    } catch (reason) {
+      setCoachImportStatus({
+        section: coachPreview.section,
+        message: reason instanceof Error ? reason.message : String(reason),
+        error: true,
+      });
+    } finally {
+      setImportingCoachPlan(false);
+    }
   }
 
   return (
     <div className="page">
-      <h1>My Plan</h1>
+      <h1>My Plans</h1>
 
-      <section className="card weekly-plan-card" aria-labelledby="current-plan-heading">
-        <div className="weekly-plan-heading">
-          <div>
-            <h2 id="current-plan-heading">Current Plan</h2>
-            {currentPlan && <p className="muted small">{currentPlan.name}</p>}
-          </div>
-          <div className="weekly-plan-heading-actions">
-            <button
-              className="btn btn-ghost btn-small"
-              onClick={openPlanEditor}
-              disabled={currentPlan === undefined}
-            >
-              <Icon name="edit" size={16} /> {currentPlan ? 'Edit plan' : 'Create plan'}
-            </button>
-            {currentPlan && (
-              <button className="btn btn-ghost btn-small" onClick={openNewPlanEditor}>
-                <Icon name="plus" size={16} /> New plan
-              </button>
+      <input
+        ref={coachFileRef}
+        type="file"
+        accept=".coachplan,.json,application/json"
+        hidden
+        onChange={(event) => void handleCoachPlanFile(event)}
+      />
+      <section className="weekly-plan-card">
+        {currentPlan && <p className="muted small weekly-plan-current-name">Current plan set: {currentPlan.name}</p>}
+        <div className="weekly-plan-sections">
+          <section className="card weekly-plan-section" aria-label="Training plan">
+            <div className="weekly-plan-section-heading">
+              <h2>Training plan</h2>
+              <div className="weekly-plan-section-actions">
+                <button
+                  className="btn btn-ghost btn-small"
+                  onClick={() => openPlanEditor('training', hasTrainingPlan ? 'edit' : 'create')}
+                  disabled={currentPlan === undefined}
+                >
+                  <Icon name={hasTrainingPlan ? 'edit' : 'plus'} size={16} />
+                  {hasTrainingPlan ? 'Edit training plan' : 'Set up training plan'}
+                </button>
+                {hasTrainingPlan && (
+                  <button className="btn btn-ghost btn-small" onClick={() => openPlanEditor('training', 'new')}>
+                    <Icon name="plus" size={16} /> New training plan
+                  </button>
+                )}
+                <button
+                  className="btn btn-ghost btn-small"
+                  onClick={() => chooseCoachPlanFile('training')}
+                  disabled={currentPlan === undefined}
+                >
+                  Import from Coach
+                </button>
+              </div>
+            </div>
+            <p className="muted small">Ask your coach for a .coachplan file, then review it before importing.</p>
+            {currentPlan === undefined ? (
+              <p className="muted small">Loading training plan…</p>
+            ) : currentPlan ? (
+              <TrainingPlanSummary plan={currentPlan} />
+            ) : null}
+            {coachImportStatus?.section === 'training' && (
+              <p className={coachImportStatus.error ? 'error small' : 'muted small'} role={coachImportStatus.error ? 'alert' : 'status'}>
+                {coachImportStatus.message}
+              </p>
             )}
-          </div>
+          </section>
+          <section className="card weekly-plan-section" aria-label="Nutrition plan">
+            <div className="weekly-plan-section-heading">
+              <h2>Nutrition plan</h2>
+              <div className="weekly-plan-section-actions">
+                <button
+                  className="btn btn-ghost btn-small"
+                  onClick={() => openPlanEditor('nutrition', hasNutritionPlan ? 'edit' : 'create')}
+                  disabled={currentPlan === undefined}
+                >
+                  <Icon name={hasNutritionPlan ? 'edit' : 'plus'} size={16} />
+                  {hasNutritionPlan ? 'Edit nutrition plan' : 'Set up nutrition plan'}
+                </button>
+                {hasNutritionPlan && (
+                  <button className="btn btn-ghost btn-small" onClick={() => openPlanEditor('nutrition', 'new')}>
+                    <Icon name="plus" size={16} /> New nutrition plan
+                  </button>
+                )}
+                <button
+                  className="btn btn-ghost btn-small"
+                  onClick={() => chooseCoachPlanFile('nutrition')}
+                  disabled={currentPlan === undefined}
+                >
+                  Import from Coach
+                </button>
+              </div>
+            </div>
+            <p className="muted small">Ask your coach for a .coachplan file, then review it before importing.</p>
+            {currentPlan === undefined ? (
+              <p className="muted small">Loading nutrition plan…</p>
+            ) : currentPlan ? (
+              <NutritionPlanSummary plan={currentPlan} />
+            ) : null}
+            {coachImportStatus?.section === 'nutrition' && (
+              <p className={coachImportStatus.error ? 'error small' : 'muted small'} role={coachImportStatus.error ? 'alert' : 'status'}>
+                {coachImportStatus.message}
+              </p>
+            )}
+          </section>
         </div>
-        {currentPlan === undefined ? (
-          <p className="muted small">Loading current plan…</p>
-        ) : currentPlan ? (
-          <PlanSchedule plan={currentPlan} />
-        ) : (
-          <p className="muted small">No current plan yet. Create one to schedule gym and cardio days.</p>
-        )}
       </section>
 
       <section className="weekly-plan-history">
@@ -118,50 +264,145 @@ export default function HistoryPage() {
           </div>
         ))}
       </section>
-      {editingPlan !== undefined && (
+      {editingPlan && (
         <WeeklyPlanEditor
-          initialPlan={editingPlan}
-          isEditing={!!currentPlan && editingPlan.id === currentPlan.id}
-          onClose={() => setEditingPlan(undefined)}
+          key={`${editingPlan.plan.id}-${editingPlan.section}-${editingPlan.mode}`}
+          initialPlan={editingPlan.plan}
+          section={editingPlan.section}
+          mode={editingPlan.mode}
+          onClose={() => setEditingPlan(null)}
           onSave={savePlan}
         />
+      )}
+      {coachPreview && (
+        <Sheet
+          open
+          title={`Review ${coachPreview.section} plan`}
+          onClose={() => {
+            if (!importingCoachPlan) setCoachPreview(null);
+          }}
+        >
+          <div className="coach-plan-preview">
+            <p><strong>{coachPreview.sourceName}</strong></p>
+            <p className="muted small">File: {coachPreview.fileName}</p>
+            {coachPreview.section === 'training' ? (
+              <p className="muted small">
+                {coachPreview.workoutCount} workouts · {coachPreview.exerciseCount} exercises
+              </p>
+            ) : (
+              <p className="muted small">
+                {coachPreview.mealCount} meals per day · {coachPreview.mealOptionCount} meal options
+              </p>
+            )}
+            {coachPreview.createdExerciseNames.length > 0 && (
+              <div>
+                <strong>New exercises to add</strong>
+                <ul className="list">
+                  {coachPreview.createdExerciseNames.map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}
+                </ul>
+              </div>
+            )}
+            {coachPreview.updatedExerciseNames.length > 0 && (
+              <div>
+                <strong>Exercise details to update</strong>
+                <ul className="list">
+                  {coachPreview.updatedExerciseNames.map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}
+                </ul>
+              </div>
+            )}
+            <p className="muted small">
+              This replaces only the {coachPreview.section} plan. Your other plan and workout history will be kept.
+            </p>
+            {coachImportStatus?.error && (
+              <p className="error small" role="alert">{coachImportStatus.message}</p>
+            )}
+            <div className="btn-row">
+              <button className="btn btn-ghost" onClick={() => setCoachPreview(null)} disabled={importingCoachPlan}>
+                Cancel
+              </button>
+              <button className="btn btn-accent" onClick={() => void confirmCoachPlanImport()} disabled={importingCoachPlan}>
+                {importingCoachPlan ? 'Importing…' : `Import ${coachPreview.section} plan`}
+              </button>
+            </div>
+          </div>
+        </Sheet>
       )}
     </div>
   );
 }
 
 function PlanSchedule({ plan }: { plan: WeeklyPlan }) {
+  return (
+    <div className="weekly-plan-sections">
+      <section className="card weekly-plan-section" aria-label="Training plan">
+        <h3>Training plan</h3>
+        <TrainingPlanSummary plan={plan} />
+      </section>
+      <section className="card weekly-plan-section" aria-label="Nutrition plan">
+        <h3>Nutrition plan</h3>
+        <NutritionPlanSummary plan={plan} />
+      </section>
+    </div>
+  );
+}
+
+function TrainingPlanSummary({ plan }: { plan: WeeklyPlan }) {
   const workoutNames = new Map(plan.workouts.map((template) => [template.id, template.name]));
   const scheduledDays = WEEKDAYS.filter((day) => plan.gymDays[day.id] || plan.cardioDays[day.id]);
-  if (!scheduledDays.length) return <p className="muted small">No activities scheduled yet.</p>;
   return (
-    <ul className="list weekly-plan-schedule">
-      {scheduledDays.map((day) => {
-        const cardio = plan.cardioDays[day.id];
-        const workoutId = plan.gymDays[day.id];
-        return (
-          <li key={day.id}>
-            <strong>{day.label}</strong>
-            <span>
-              {workoutId && `Gym: ${workoutNames.get(workoutId) ?? 'Workout missing'}`}
-              {workoutId && cardio && ' · '}
-              {cardio && `Cardio: ${formatCardioVariant(cardio.variant)}, ${cardio.minutes} min`}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    scheduledDays.length ? (
+      <ul className="list weekly-plan-schedule">
+        {scheduledDays.map((day) => {
+          const cardio = plan.cardioDays[day.id];
+          const workoutId = plan.gymDays[day.id];
+          return (
+            <li key={day.id}>
+              <strong>{day.label}</strong>
+              <span>
+                {workoutId && `Gym: ${workoutNames.get(workoutId) ?? 'Workout missing'}`}
+                {workoutId && cardio && ' · '}
+                {cardio && `Cardio: ${cardio.minutes} min`}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    ) : (
+      <p className="muted small">No training days scheduled yet.</p>
+    )
+  );
+}
+
+function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
+  return (
+    plan.mealSlots.length > 0 ? (
+      <>
+        <p className="muted small">{plan.mealSlots.length} meals per day</p>
+        <ul className="list weekly-plan-schedule">
+          {plan.mealSlots.map((meal) => (
+            <li key={meal.id}>
+              <strong>{meal.name}</strong>
+              <span>{meal.options.map((option) => option.name).join(' · ') || 'No meal options yet'}</span>
+            </li>
+          ))}
+        </ul>
+      </>
+    ) : (
+      <p className="muted small">No meals planned yet.</p>
+    )
   );
 }
 
 function WeeklyPlanEditor({
   initialPlan,
-  isEditing,
+  section,
+  mode,
   onClose,
   onSave,
 }: {
   initialPlan: WeeklyPlan;
-  isEditing: boolean;
+  section: PlanSection;
+  mode: PlanEditorMode;
   onClose: () => void;
   onSave: (plan: WeeklyPlan) => Promise<void>;
 }) {
@@ -216,13 +457,13 @@ function WeeklyPlanEditor({
   function updateCardioDay(day: Weekday, enabled: boolean) {
     setDraft((current) => {
       const cardioDays = { ...current.cardioDays };
-      if (enabled) cardioDays[day] = cardioDays[day] ?? { variant: 'morning', minutes: 30 };
+      if (enabled) cardioDays[day] = cardioDays[day] ?? { minutes: 30 };
       else delete cardioDays[day];
       return { ...current, cardioDays };
     });
   }
 
-  function updateCardio(day: Weekday, update: Partial<{ variant: CardioVariant; minutes: number }>) {
+  function updateCardio(day: Weekday, update: Partial<{ minutes: number }>) {
     setDraft((current) => {
       const currentCardio = current.cardioDays[day];
       return currentCardio
@@ -232,7 +473,7 @@ function WeeklyPlanEditor({
   }
 
   async function submit() {
-    if (draft.workouts.some((workout) => !workout.name.trim() || workout.exerciseIds.length === 0)) {
+    if (section === 'training' && draft.workouts.some((workout) => !workout.name.trim() || workout.exerciseIds.length === 0)) {
       setError('Each workout needs a name and at least one exercise. Edit or delete empty workouts.');
       return;
     }
@@ -250,7 +491,7 @@ function WeeklyPlanEditor({
   return (
     <Sheet
       open
-      title={editingWorkoutId ? 'Edit workout' : isEditing ? 'Edit Current Plan' : 'Create a plan'}
+      title={editingWorkoutId ? 'Edit workout' : `${mode === 'edit' ? 'Edit' : mode === 'new' ? 'New' : 'Set up'} ${section} plan`}
       onClose={onClose}
       tall
     >
@@ -268,105 +509,268 @@ function WeeklyPlanEditor({
           })()
         ) : (
           <>
-        <label className="weekly-plan-name">
-          Plan name
-          <input
-            value={draft.name}
-            maxLength={60}
-            onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-          />
-        </label>
-        <p className="muted small">Create workouts here, then assign them to gym days. Only scheduled activities appear on Today.</p>
-        <section className="weekly-plan-workouts">
-          <div className="weekly-plan-workouts-heading">
-            <h3>Workouts in this plan</h3>
-            <button className="btn btn-ghost btn-small" onClick={addWorkout}>
-              <Icon name="plus" size={16} /> Create workout
-            </button>
-          </div>
-          {draft.workouts.length ? (
-            <ul className="list weekly-plan-workout-list">
-              {draft.workouts.map((workout) => (
-                <li className="card weekly-plan-workout" key={workout.id}>
-                  <div>
-                    <strong>{workout.name}</strong>
-                    <p className="muted small">{workout.exerciseIds.length} exercises</p>
-                  </div>
-                  <div className="chips">
-                    <button className="icon-btn" onClick={() => setEditingWorkoutId(workout.id)} aria-label={`Edit ${workout.name}`}>
-                      <Icon name="edit" size={16} />
-                    </button>
-                    <button className="icon-btn danger" onClick={() => deleteWorkout(workout.id)} aria-label={`Delete ${workout.name}`}>
-                      <Icon name="trash" size={16} />
+            <label className="weekly-plan-name">
+              Plan name
+              <input
+                value={draft.name}
+                maxLength={60}
+                onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </label>
+            {mode === 'new' && (
+              <p className="muted small">
+                This starts a new {section} plan and keeps your {section === 'training' ? 'nutrition' : 'training'} plan. The previous plan set will be saved in history.
+              </p>
+            )}
+            {section === 'training' ? (
+              <section className="card weekly-plan-editor-section">
+                <h3>Training plan</h3>
+                <p className="muted small">Create workouts here, then assign them to gym days. Only scheduled activities appear on Today.</p>
+                <section className="weekly-plan-workouts">
+                  <div className="weekly-plan-workouts-heading">
+                    <h3>Workouts in this plan</h3>
+                    <button className="btn btn-ghost btn-small" onClick={addWorkout}>
+                      <Icon name="plus" size={16} /> Create workout
                     </button>
                   </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted small">No workouts in this plan yet.</p>
-          )}
-        </section>
-        <div className="weekly-plan-editor-days">
-          {WEEKDAYS.map((day) => {
-            const cardio = draft.cardioDays[day.id];
-            const selectedWorkout = draft.gymDays[day.id] ?? '';
-            return (
-              <section className="weekly-plan-editor-day card" key={day.id}>
-                <h3>{day.label}</h3>
-                <label>
-                  Gym workout
-                  <select value={selectedWorkout} onChange={(event) => updateGymDay(day.id, event.target.value)}>
-                    <option value="">No gym</option>
-                    {selectedWorkout && !draft.workouts.some((template) => template.id === selectedWorkout) && (
-                      <option value={selectedWorkout}>Workout missing</option>
-                    )}
-                    {draft.workouts.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-                  </select>
-                </label>
-                <label className="weekly-plan-cardio-toggle">
-                  <input type="checkbox" checked={!!cardio} onChange={(event) => updateCardioDay(day.id, event.target.checked)} />
-                  Cardio
-                </label>
-                {cardio && (
-                  <div className="weekly-plan-cardio-fields">
-                    <label>
-                      Variant
-                      <select
-                        value={cardio.variant}
-                        onChange={(event) => updateCardio(day.id, { variant: event.target.value as CardioVariant })}
-                      >
-                        <option value="fasted">Fasted</option>
-                        <option value="morning">Morning</option>
-                        <option value="evening">Evening</option>
-                        <option value="post-workout">Post workout</option>
-                      </select>
-                    </label>
-                    <label>
-                      Minutes
-                      <input
-                        type="number"
-                        min="1"
-                        max="600"
-                        step="1"
-                        value={cardio.minutes}
-                        onChange={(event) => updateCardio(day.id, { minutes: Number(event.target.value) })}
-                      />
-                    </label>
-                  </div>
-                )}
+                  {draft.workouts.length ? (
+                    <ul className="list weekly-plan-workout-list">
+                      {draft.workouts.map((workout) => (
+                        <li className="card weekly-plan-workout" key={workout.id}>
+                          <div>
+                            <strong>{workout.name}</strong>
+                            <p className="muted small">{workout.exerciseIds.length} exercises</p>
+                          </div>
+                          <div className="chips">
+                            <button className="icon-btn" onClick={() => setEditingWorkoutId(workout.id)} aria-label={`Edit ${workout.name}`}>
+                              <Icon name="edit" size={16} />
+                            </button>
+                            <button className="icon-btn danger" onClick={() => deleteWorkout(workout.id)} aria-label={`Delete ${workout.name}`}>
+                              <Icon name="trash" size={16} />
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted small">No workouts in this plan yet.</p>
+                  )}
+                </section>
+                <div className="weekly-plan-editor-days">
+                  {WEEKDAYS.map((day) => {
+                    const cardio = draft.cardioDays[day.id];
+                    const selectedWorkout = draft.gymDays[day.id] ?? '';
+                    return (
+                      <section className="weekly-plan-editor-day card" key={day.id}>
+                        <h3>{day.label}</h3>
+                        <label>
+                          Gym workout
+                          <select value={selectedWorkout} onChange={(event) => updateGymDay(day.id, event.target.value)}>
+                            <option value="">No gym</option>
+                            {selectedWorkout && !draft.workouts.some((template) => template.id === selectedWorkout) && (
+                              <option value={selectedWorkout}>Workout missing</option>
+                            )}
+                            {draft.workouts.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                          </select>
+                        </label>
+                        <label className="weekly-plan-cardio-toggle">
+                          <input type="checkbox" checked={!!cardio} onChange={(event) => updateCardioDay(day.id, event.target.checked)} />
+                          Cardio
+                        </label>
+                        {cardio && (
+                          <div className="weekly-plan-cardio-fields single-field">
+                            <label>
+                              Minutes
+                              <input
+                                type="number"
+                                min="1"
+                                max="600"
+                                step="1"
+                                value={cardio.minutes}
+                                onChange={(event) => updateCardio(day.id, { minutes: Number(event.target.value) })}
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
               </section>
-            );
-          })}
-        </div>
-        <button className="btn btn-accent btn-block" onClick={() => void submit()} disabled={saving}>
-          {saving ? 'Saving…' : 'Save plan'}
-        </button>
+            ) : (
+              <NutritionPlanEditor
+                mealSlots={draft.mealSlots}
+                onChange={(mealSlots) => setDraft((current) => ({ ...current, mealSlots }))}
+              />
+            )}
+            <button className="btn btn-accent btn-block" onClick={() => void submit()} disabled={saving}>
+              {saving ? 'Saving…' : `Save ${section} plan`}
+            </button>
           </>
         )}
         {error && <p className="error small" role="alert">{error}</p>}
       </div>
     </Sheet>
+  );
+}
+
+function NutritionPlanEditor({
+  mealSlots,
+  onChange,
+}: {
+  mealSlots: MealPlanSlot[];
+  onChange: (mealSlots: MealPlanSlot[]) => void;
+}) {
+  function changeMealCount(value: number) {
+    const count = Math.max(0, Math.min(MAX_MEALS_PER_DAY, Math.trunc(value) || 0));
+    const next = mealSlots.slice(0, count);
+    while (next.length < count) {
+      next.push({ id: uid(), name: `Meal ${next.length + 1}`, options: [] });
+    }
+    onChange(next);
+  }
+
+  function updateMeal(mealId: string, patch: Partial<MealPlanSlot>) {
+    onChange(mealSlots.map((meal) => meal.id === mealId ? { ...meal, ...patch } : meal));
+  }
+
+  function updateOption(mealId: string, optionId: string, patch: Partial<MealOption>) {
+    const meal = mealSlots.find((item) => item.id === mealId);
+    if (!meal) return;
+    updateMeal(mealId, {
+      options: meal.options.map((option) => option.id === optionId ? { ...option, ...patch } : option),
+    });
+  }
+
+  function updateIngredient(mealId: string, optionId: string, ingredientId: string, patch: Partial<MealIngredient>) {
+    const meal = mealSlots.find((item) => item.id === mealId);
+    const option = meal?.options.find((item) => item.id === optionId);
+    if (!meal || !option) return;
+    updateOption(mealId, optionId, {
+      ingredients: option.ingredients.map((ingredient) =>
+        ingredient.id === ingredientId ? { ...ingredient, ...patch } : ingredient,
+      ),
+    });
+  }
+
+  return (
+    <section className="card weekly-plan-editor-section weekly-plan-nutrition">
+      <h3>Nutrition plan</h3>
+      <p className="muted small">Set meal slots and add alternatives. Choose what you eat each day on Today.</p>
+      <label className="weekly-plan-name">
+        Meals per day
+        <input
+          type="number"
+          min="0"
+          max={MAX_MEALS_PER_DAY}
+          step="1"
+          value={mealSlots.length}
+          onChange={(event) => changeMealCount(Number(event.target.value))}
+        />
+      </label>
+      {mealSlots.map((meal, mealIndex) => (
+        <section className="card weekly-plan-meal-slot" key={meal.id}>
+          <label>
+            Meal {mealIndex + 1} name
+            <input
+              value={meal.name}
+              maxLength={60}
+              onChange={(event) => updateMeal(meal.id, { name: event.target.value })}
+            />
+          </label>
+          {meal.options.map((option) => (
+            <section className="card weekly-plan-meal-option" key={option.id}>
+              <div className="weekly-plan-meal-option-heading">
+                <label>
+                  Meal option
+                  <input
+                    value={option.name}
+                    maxLength={100}
+                    onChange={(event) => updateOption(meal.id, option.id, { name: event.target.value })}
+                  />
+                </label>
+                <button
+                  className="icon-btn danger"
+                  aria-label={`Remove ${option.name}`}
+                  onClick={() => updateMeal(meal.id, { options: meal.options.filter((item) => item.id !== option.id) })}
+                >
+                  <Icon name="trash" size={16} />
+                </button>
+              </div>
+              <div className="weekly-plan-ingredients">
+                <strong>Ingredients</strong>
+                {option.ingredients.map((ingredient, ingredientIndex) => (
+                  <div className="weekly-plan-ingredient" key={ingredient.id}>
+                    <label>
+                      Ingredient
+                      <input
+                        value={ingredient.name}
+                        maxLength={100}
+                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { name: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Amount
+                      <input
+                        value={ingredient.amount}
+                        maxLength={40}
+                        placeholder="150"
+                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { amount: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Unit
+                      <input
+                        value={ingredient.unit}
+                        maxLength={30}
+                        placeholder="g, tbsp, dl…"
+                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { unit: event.target.value })}
+                      />
+                    </label>
+                    <button
+                      className="icon-btn danger"
+                      aria-label={`Remove ingredient ${ingredientIndex + 1} from ${option.name}`}
+                      onClick={() => updateOption(meal.id, option.id, {
+                        ingredients: option.ingredients.filter((item) => item.id !== ingredient.id),
+                      })}
+                    >
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="btn btn-ghost btn-small"
+                  disabled={option.ingredients.length >= MAX_MEAL_INGREDIENTS}
+                  onClick={() => updateOption(meal.id, option.id, {
+                    ingredients: [...option.ingredients, { id: uid(), name: '', amount: '', unit: '' }],
+                  })}
+                >
+                  <Icon name="plus" size={14} /> Add ingredient
+                </button>
+              </div>
+              <label>
+                Preparation or recipe
+                <textarea
+                  rows={4}
+                  maxLength={5000}
+                  value={option.instructions}
+                  onChange={(event) => updateOption(meal.id, option.id, { instructions: event.target.value })}
+                />
+              </label>
+            </section>
+          ))}
+          <button
+            className="btn btn-ghost btn-small"
+            disabled={meal.options.length >= MAX_MEAL_OPTIONS}
+            onClick={() => updateMeal(meal.id, {
+              options: [...meal.options, { id: uid(), name: `Option ${meal.options.length + 1}`, ingredients: [], instructions: '' }],
+            })}
+          >
+            <Icon name="plus" size={14} /> Add meal option
+          </button>
+        </section>
+      ))}
+    </section>
   );
 }
 
@@ -380,6 +784,7 @@ function WorkoutInPlanEditor({
   onBack: () => void;
 }) {
   const [pickingExercise, setPickingExercise] = useState(false);
+  const [error, setError] = useState('');
   const exercises = useLiveQuery(() => db.exercises.bulkGet(workout.exerciseIds), [workout.exerciseIds.join('|')]) ?? [];
   const exerciseById = new Map(
     exercises.filter((exercise): exercise is Exercise => exercise !== undefined).map((exercise) => [exercise.id, exercise]),
@@ -388,39 +793,80 @@ function WorkoutInPlanEditor({
   function changeSetLayout(exerciseId: string, count: number, warmupCount: number) {
     const safeCount = Math.max(1, Math.min(20, Math.trunc(count) || 1));
     const safeWarmupCount = Math.max(0, Math.min(safeCount, Math.trunc(warmupCount) || 0));
+    const layout = Array.from({ length: safeCount }, (_, index) => index < safeWarmupCount);
+    const oldDropLayout = workout.dropLayouts?.[exerciseId] ?? [];
     onChange({
       ...workout,
       setLayouts: {
         ...workout.setLayouts,
-        [exerciseId]: Array.from({ length: safeCount }, (_, index) => index < safeWarmupCount),
+        [exerciseId]: layout,
+      },
+      dropLayouts: {
+        ...workout.dropLayouts,
+        [exerciseId]: layout.map((warmup, index) => warmup ? 0 : oldDropLayout[index] ?? 0),
       },
     });
   }
 
+  function changeDropLayout(exerciseId: string, setIndex: number, count: number) {
+    const layout = workout.setLayouts[exerciseId] ?? [false, false, false];
+    const dropLayout = [...(workout.dropLayouts?.[exerciseId] ?? Array(layout.length).fill(0))];
+    dropLayout[setIndex] = Math.max(0, Math.min(MAX_DROP_STAGES, Math.trunc(count) || 0));
+    onChange({
+      ...workout,
+      dropLayouts: { ...workout.dropLayouts, [exerciseId]: dropLayout },
+    });
+  }
+
   function addExercise(exerciseId: string) {
+    setError('');
     onChange({
       ...workout,
       exerciseIds: [...workout.exerciseIds, exerciseId],
       setLayouts: { ...workout.setLayouts, [exerciseId]: [false, false, false] },
+      dropLayouts: { ...workout.dropLayouts, [exerciseId]: [0, 0, 0] },
     });
   }
 
   function removeExercise(exerciseId: string) {
+    setError('');
     const { [exerciseId]: _removed, ...setLayouts } = workout.setLayouts;
+    const { [exerciseId]: _removedDropLayout, ...dropLayouts } = workout.dropLayouts ?? {};
+    const supersetPairs = (workout.supersetPairs ?? [])
+      .filter(([first, second]) => first !== exerciseId && second !== exerciseId);
     onChange({
       ...workout,
       exerciseIds: workout.exerciseIds.filter((id) => id !== exerciseId),
       setLayouts,
+      dropLayouts,
+      supersetPairs: supersetPairs.length ? supersetPairs : undefined,
     });
   }
 
-  function moveExercise(index: number, offset: number) {
-    const target = index + offset;
-    if (target < 0 || target >= workout.exerciseIds.length) return;
-    const exerciseIds = [...workout.exerciseIds];
-    [exerciseIds[index], exerciseIds[target]] = [exerciseIds[target], exerciseIds[index]];
+  function saveWorkout() {
+    if (!workout.name.trim()) {
+      setError('Enter a name for this workout.');
+      return;
+    }
+    if (!workout.exerciseIds.length) {
+      setError('Add at least one exercise to this workout.');
+      return;
+    }
+    setError('');
+    onBack();
+  }
+
+  function moveExercise(index: number, offset: -1 | 1) {
+    const exerciseIds = moveSupersetBlock(workout.exerciseIds, workout.supersetPairs, workout.exerciseIds[index], offset);
     onChange({ ...workout, exerciseIds });
   }
+
+  function toggleSuperset(first: string, second: string) {
+    const supersetPairs = toggleSupersetPair(workout.supersetPairs, first, second);
+    onChange({ ...workout, supersetPairs: supersetPairs.length ? supersetPairs : undefined });
+  }
+
+  const exerciseBlocks = supersetBlocks(workout.exerciseIds, workout.supersetPairs);
 
   return (
     <div className="weekly-workout-editor">
@@ -430,54 +876,99 @@ function WorkoutInPlanEditor({
         <input
           value={workout.name}
           maxLength={80}
-          onChange={(event) => onChange({ ...workout, name: event.target.value })}
+          onChange={(event) => {
+            setError('');
+            onChange({ ...workout, name: event.target.value });
+          }}
         />
       </label>
+      <p className="muted small">Link neighboring exercises as supersets. Drop stages are recorded as separate sets.</p>
       <div className="weekly-workout-exercises">
         {workout.exerciseIds.map((id, index) => {
           const exercise = exerciseById.get(id);
+          const nextId = workout.exerciseIds[index + 1] ?? '';
+          const nextExercise = exerciseById.get(nextId);
           const savedLayout = workout.setLayouts[id];
           const layout = savedLayout?.length ? savedLayout : [false, false, false];
           const warmups = layout.filter(Boolean).length;
+          const dropLayout = workout.dropLayouts?.[id] ?? [];
+          const label = supersetLabel(workout.exerciseIds, workout.supersetPairs, id);
+          const linkedToNext = isSupersetPair(workout.supersetPairs, id, nextId);
+          const blockIndex = exerciseBlocks.findIndex((block) => block.includes(id));
           return (
-            <section className="card weekly-workout-exercise" key={id}>
-              <div className="weekly-workout-exercise-heading">
-                <strong>{exercise?.name ?? 'Exercise no longer available'}</strong>
-                <div className="chips">
-                  <button className="icon-btn" disabled={index === 0} onClick={() => moveExercise(index, -1)} aria-label="Move exercise up">
-                    <Icon name="up" size={16} />
-                  </button>
-                  <button className="icon-btn" disabled={index === workout.exerciseIds.length - 1} onClick={() => moveExercise(index, 1)} aria-label="Move exercise down">
-                    <Icon name="down" size={16} />
-                  </button>
-                  <button className="icon-btn danger" onClick={() => removeExercise(id)} aria-label={`Remove ${exercise?.name ?? 'exercise'}`}>
-                    <Icon name="trash" size={16} />
-                  </button>
+            <div className="weekly-workout-item" key={id}>
+              <section className="card weekly-workout-exercise">
+                <div className="weekly-workout-exercise-heading">
+                  <div className="weekly-workout-exercise-title">
+                    <strong>{exercise?.name ?? 'Exercise no longer available'}</strong>
+                    {label && <span className="superset-badge">{label}</span>}
+                  </div>
+                  <div className="chips">
+                    <button className="icon-btn" disabled={blockIndex === 0} onClick={() => moveExercise(index, -1)} aria-label="Move exercise up">
+                      <Icon name="up" size={16} />
+                    </button>
+                    <button className="icon-btn" disabled={blockIndex === exerciseBlocks.length - 1} onClick={() => moveExercise(index, 1)} aria-label="Move exercise down">
+                      <Icon name="down" size={16} />
+                    </button>
+                    <button className="icon-btn danger" onClick={() => removeExercise(id)} aria-label={`Remove ${exercise?.name ?? 'exercise'}`}>
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div className="weekly-workout-set-fields">
-                <label>
-                  Sets
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={layout.length}
-                    onChange={(event) => changeSetLayout(id, Number(event.target.value), warmups)}
-                  />
-                </label>
-                <label>
-                  Warm-up sets
-                  <input
-                    type="number"
-                    min="0"
-                    max={layout.length}
-                    value={warmups}
-                    onChange={(event) => changeSetLayout(id, layout.length, Number(event.target.value))}
-                  />
-                </label>
-              </div>
-            </section>
+                <div className="weekly-workout-set-fields">
+                  <label>
+                    Sets
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={layout.length}
+                      onChange={(event) => changeSetLayout(id, Number(event.target.value), warmups)}
+                    />
+                  </label>
+                  <label>
+                    Warm-up sets
+                    <input
+                      type="number"
+                      min="0"
+                      max={layout.length}
+                      value={warmups}
+                      onChange={(event) => changeSetLayout(id, layout.length, Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+                {layout.some((warmup) => !warmup) && (
+                  <div className="weekly-workout-drop-layout">
+                    {layout.map((warmup, setIndex) => {
+                      if (warmup) return null;
+                      const setNumber = layout.slice(0, setIndex + 1).filter((value) => !value).length;
+                      return (
+                        <label key={setIndex}>
+                          Drop stages · set {setNumber}
+                          <select
+                            value={dropLayout[setIndex] ?? 0}
+                            onChange={(event) => changeDropLayout(id, setIndex, Number(event.target.value))}
+                          >
+                            <option value={0}>No drop stages</option>
+                            {Array.from({ length: MAX_DROP_STAGES }, (_, dropIndex) => (
+                              <option key={dropIndex + 1} value={dropIndex + 1}>{dropIndex + 1} drop stages</option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+              {index < workout.exerciseIds.length - 1 && (
+                <button
+                  className={`btn btn-ghost btn-small superset-link ${linkedToNext ? 'is-linked' : ''}`}
+                  onClick={() => toggleSuperset(id, nextId)}
+                >
+                  {linkedToNext ? 'Remove superset link' : `Link with ${nextExercise?.name ?? 'next exercise'} as superset`}
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
@@ -485,6 +976,10 @@ function WorkoutInPlanEditor({
         <Icon name="plus" size={16} /> Add exercise
       </button>
       {workout.exerciseIds.length === 0 && <p className="muted small">Add at least one exercise to this workout.</p>}
+      {error && <p className="error small" role="alert">{error}</p>}
+      <button className="btn btn-accent btn-block" onClick={saveWorkout}>
+        Save Workout
+      </button>
       <ExercisePicker
         open={pickingExercise}
         onClose={() => setPickingExercise(false)}

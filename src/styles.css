@@ -226,7 +226,7 @@ h2 { font-size: 1.0625rem; font-weight: 600; }
   .daily-checklist-head { flex-wrap: wrap; }
   .daily-checklist-head > div { flex: 1; min-width: 0; }
   .daily-task-fields { grid-template-columns: 1fr; }
-  .weekly-plan-heading { align-items: flex-start; flex-direction: column; }
+  .weekly-plan-section-heading { align-items: flex-start; }
   .weekly-plan-cardio-fields { grid-template-columns: 1fr; }
   .weekly-plan-workouts-heading { align-items: flex-start; flex-direction: column; }
   .weekly-workout-exercise-heading { align-items: flex-start; }
@@ -278,6 +278,11 @@ h2 { font-size: 1.0625rem; font-weight: 600; }
 /* Forms */
 .form { display: flex; flex-direction: column; gap: 14px; }
 .form label, .form .field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.exercise-rep-range { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.exercise-rep-range legend { color: var(--muted); font-size: 0.85rem; padding: 0 4px; }
+.exercise-rep-range p { margin: 0; }
+.exercise-rep-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.exercise-rep-range-fields label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
 input:not([type=checkbox]), select, textarea {
   background: var(--field); border: 1px solid var(--border); border-radius: 12px;
   padding: 10px 12px; color: var(--text); font-size: 16px; outline: none; width: 100%;
@@ -353,6 +358,8 @@ textarea { min-height: 72px; resize: vertical; }
 .title-input.big { font-size: 1.6rem !important; }
 .stats-line { display: flex; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .timer { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 600; }
+.workout-timing { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.workout-timing .seg { width: 164px; }
 .notes { min-height: 44px; }
 .time-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .time-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
@@ -362,6 +369,7 @@ textarea { min-height: 72px; resize: vertical; }
 .ex-title { flex: 1; min-width: 0; }
 .ex-title a { font-weight: 600; font-size: 1.05rem; color: var(--accent); text-decoration: none; }
 .last-line { font-size: 0.85rem; margin-top: 2px; color: var(--text); }
+.rep-target { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
 .ex-menu, .set-menu { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 0; }
 
 .sets { display: flex; flex-direction: column; gap: 4px; }
@@ -395,15 +403,35 @@ textarea { min-height: 72px; resize: vertical; }
 .history-card, .hist-row { display: flex; flex-direction: column; gap: 6px; text-decoration: none; }
 .history-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .weekly-plan-card, .weekly-plan-history, .weekly-plan-editor, .weekly-workout-editor { display: flex; flex-direction: column; gap: 12px; }
-.weekly-plan-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.weekly-plan-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.weekly-plan-heading h2, .weekly-plan-heading p { margin: 0; }
+.weekly-plan-current-name { margin: 0; }
+.weekly-plan-sections { display: flex; flex-direction: column; gap: 12px; }
+.weekly-plan-section, .weekly-plan-editor-section { display: flex; flex-direction: column; gap: 10px; }
+.weekly-plan-editor-section { padding: 12px; }
+.weekly-plan-section h3, .weekly-plan-editor-section > h3 { margin: 0; font-size: 1rem; }
+.weekly-plan-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.weekly-plan-section-heading h2 { margin: 0; }
+.weekly-plan-section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.coach-plan-preview { display: flex; flex-direction: column; gap: 10px; }
+.coach-plan-preview > p { margin: 0; }
 .weekly-plan-workouts { display: flex; flex-direction: column; gap: 10px; }
 .weekly-plan-workouts-heading, .weekly-plan-workout, .weekly-workout-exercise-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .weekly-plan-workouts-heading h3 { margin: 0; font-size: 1rem; }
 .weekly-plan-workout-list, .weekly-workout-exercises { display: flex; flex-direction: column; gap: 8px; }
+.weekly-plan-nutrition, .weekly-plan-meal-slot, .weekly-plan-meal-option, .weekly-plan-ingredients { display: flex; flex-direction: column; gap: 10px; }
+.weekly-plan-nutrition h3 { margin: 0; font-size: 1rem; }
+.weekly-plan-nutrition > p { margin: -6px 0 0; }
+.weekly-plan-meal-slot, .weekly-plan-meal-option { padding: 12px; }
+.weekly-plan-meal-option-heading { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 8px; align-items: end; }
+.weekly-plan-meal-option-heading label, .weekly-plan-ingredient label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.8rem; }
+.weekly-plan-ingredient { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(56px, 0.7fr) minmax(64px, 0.7fr) 36px; gap: 6px; align-items: end; }
+.weekly-workout-item { display: flex; flex-direction: column; gap: 6px; }
 .weekly-plan-workout { padding: 12px; }
 .weekly-plan-workout p { margin: 4px 0 0; }
+.weekly-workout-exercise-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.superset-badge { border-radius: 999px; padding: 3px 7px; background: var(--accent-fill); color: var(--accent-ink); font-size: 0.72rem; font-weight: 650; white-space: nowrap; }
+.superset-link.is-linked { color: var(--accent); border-color: var(--accent); }
+.weekly-workout-drop-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; margin-top: 10px; }
+.weekly-workout-drop-layout label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 0.8rem; }
 .weekly-plan-empty { display: flex; flex-direction: column; gap: 4px; }
 .weekly-plan-empty p { margin: 0; }
 .weekly-plan-schedule { display: flex; flex-direction: column; gap: 8px; }
@@ -418,11 +446,18 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-cardio-toggle { display: flex; align-items: center; gap: 8px; }
 .weekly-plan-cardio-toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .weekly-plan-cardio-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 0.6fr); gap: 8px; }
+.weekly-plan-cardio-fields.single-field { grid-template-columns: minmax(0, 1fr); }
 .weekly-workout-exercise { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .weekly-workout-exercise-heading strong { min-width: 0; }
 .weekly-workout-set-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .weekly-workout-set-fields label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
 .weekly-plan-archive { display: flex; flex-direction: column; gap: 8px; }
+.daily-meal-plan { display: flex; flex-direction: column; gap: 12px; }
+.daily-meal-plan h2 { margin: 0; font-size: 1rem; }
+.daily-meal-slot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.daily-meal-slot label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 0.85rem; }
+.daily-meal-details ul { margin: 0; padding-left: 20px; }
+.daily-meal-details p { margin: 4px 0 0; color: var(--muted); white-space: pre-wrap; }
 .hist-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .hist-table td { padding: 3px 12px 3px 0; }
 .hist-table tr.warm td:first-child { color: var(--warm); }

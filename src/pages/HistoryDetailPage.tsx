@@ -10,6 +10,7 @@ import { WorkoutEditor } from '../components/WorkoutEditor';
 import { Icon } from '../components/Icon';
 import { Celebration } from '../components/Celebration';
 import { DailyCelebration } from '../components/DailyCelebration';
+import { workoutDurationMs } from '../lib/workoutTiming';
 
 function toLocalInput(ts: number) {
   const d = new Date(ts);
@@ -30,7 +31,10 @@ export default function HistoryDetailPage() {
   if (workout === undefined || sets === undefined) return null;
   if (workout === null) return <div className="page muted">Workout not found.</div>;
   const done = sets.filter((s) => s.done);
-  const duration = (workout.endedAt ?? Date.now()) - workout.startedAt;
+  const duration = workoutDurationMs(workout);
+  const durationLabel = workout.timingEnabled === false && duration === 0
+    ? 'Not timed'
+    : formatDurationShort(duration);
   const showWorkoutCelebration = params.has('celebrate') && !!workout.endedAt && sets.length > 0;
   const dailyCelebrationPending = params.get('daily') === '1';
   const showDailyCelebration = dailyCelebrationPending && !showWorkoutCelebration;
@@ -49,7 +53,7 @@ export default function HistoryDetailPage() {
       <div className="stats-line">
         <span>{formatDate(workout.startedAt, { withTime: true })}</span>
         <button className="link-btn" onClick={() => setEditTimes(!editTimes)}>
-          <Icon name="clock" size={14} /> {formatDurationShort(duration)}
+          <Icon name="clock" size={14} /> {durationLabel}
         </button>
         <span>{done.length} sets</span>
         <span>

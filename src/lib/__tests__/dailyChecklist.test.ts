@@ -57,10 +57,24 @@ describe('daily checklist', () => {
     ]);
   });
 
+  it('stores meal choices separately for each date', async () => {
+    await updateDailyChecklistEntry('2026-12-17', (entry) => ({
+      ...entry,
+      mealChoices: { lunch: 'chicken-bowl' },
+    }));
+    await updateDailyChecklistEntry('2026-12-18', (entry) => ({
+      ...entry,
+      mealChoices: { lunch: 'tofu-bowl' },
+    }));
+
+    expect((await getDailyChecklistEntry('2026-12-17')).mealChoices).toEqual({ lunch: 'chicken-bowl' });
+    expect((await getDailyChecklistEntry('2026-12-18')).mealChoices).toEqual({ lunch: 'tofu-bowl' });
+  });
+
   it('counts completed cardio using the planned minutes for scheduled days only', async () => {
     const plan = createWeeklyPlan();
-    plan.cardioDays.monday = { variant: 'morning', minutes: 30 };
-    plan.cardioDays.friday = { variant: 'post-workout', minutes: 20 };
+    plan.cardioDays.monday = { minutes: 30 };
+    plan.cardioDays.friday = { minutes: 20 };
     await saveWeeklyPlan(plan);
     await updateDailyChecklistEntry('2026-12-14', (entry) => ({ ...entry, completedIds: ['cardio'] }));
     await updateDailyChecklistEntry('2026-12-15', (entry) => ({ ...entry, completedIds: ['cardio'] }));
@@ -191,7 +205,7 @@ describe('daily checklist', () => {
     const plan = createWeeklyPlan();
     plan.workouts = [{ id: 'workout-a', name: 'Workout A', exerciseIds: ['squat'], setLayouts: { squat: [false, false, false] } }];
     plan.gymDays.monday = 'workout-a';
-    plan.cardioDays.friday = { variant: 'fasted', minutes: 25 };
+    plan.cardioDays.friday = { minutes: 25 };
     await saveWeeklyPlan(plan);
 
     expect(await getScheduledDailyTasks('2026-12-14')).toEqual(

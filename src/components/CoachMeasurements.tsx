@@ -30,7 +30,7 @@ export function CoachMeasurements({ today }: { today: string }) {
   const [message, setMessage] = useState('');
   const form = formResult ?? null;
   const entries = entriesResult ?? [];
-  const latestEntry = entries[entries.length - 1];
+  const currentWeekEntry = entries.find((entry) => entry.date === weekStartLocalDayKey(today));
 
   useEffect(() => {
     if (!form) {
@@ -87,16 +87,16 @@ export function CoachMeasurements({ today }: { today: string }) {
   }
 
   async function shareWithCoach() {
-    if (!form || !latestEntry) return;
+    if (!form || !currentWeekEntry) return;
     const lines = form.fields.flatMap((field) => {
-      const value = latestEntry.values[field];
+      const value = currentWeekEntry.values[field];
       if (value == null) return [];
-      const label = measurementFieldLabel(field, latestEntry.customFields);
-      return [`${label}: ${convertMeasurement(value, latestEntry.unit, form.unit).toFixed(1)} ${form.unit}`];
+      const label = measurementFieldLabel(field, currentWeekEntry.customFields);
+      return [`${label}: ${convertMeasurement(value, currentWeekEntry.unit, form.unit).toFixed(1)} ${form.unit}`];
     });
-    const questions = latestEntry.questions.length ? latestEntry.questions : form.questions;
+    const questions = currentWeekEntry.questions.length ? currentWeekEntry.questions : form.questions;
     const answers = questions.flatMap((question) => {
-      const answer = latestEntry.answers[question.id];
+      const answer = currentWeekEntry.answers[question.id];
       return answer?.trim() ? [`${question.prompt}: ${answer}`] : [];
     });
     if (!lines.length && !answers.length) {
@@ -104,7 +104,7 @@ export function CoachMeasurements({ today }: { today: string }) {
       return;
     }
     const text = [
-      `Weekly check-in for coach · ${latestEntry.date}`,
+      `Weekly check-in for coach · ${currentWeekEntry.date}`,
       ...(lines.length ? ['', 'Measurements', ...lines] : []),
       ...(answers.length ? ['', 'Check-in answers', ...answers] : []),
     ].join('\n');
@@ -157,7 +157,7 @@ export function CoachMeasurements({ today }: { today: string }) {
         <div className="coach-measurements-head">
           <div>
             <h2 className="section-title flush">Coach form &amp; measurements</h2>
-            <p className="muted small">Fill in measurements and coach check-in answers; update them throughout the week. Share the latest entry with your coach.</p>
+            <p className="muted small">Fill in measurements and coach check-in answers throughout the week, then send them to your coach when ready.</p>
           </div>
           <button className="btn btn-ghost btn-small" onClick={() => setEditing(true)} disabled={formResult === undefined}>
             {form ? 'Change form' : 'Create form'}
@@ -207,8 +207,8 @@ export function CoachMeasurements({ today }: { today: string }) {
               <button className="btn btn-accent btn-small" onClick={() => void saveToday()} disabled={saving}>
                 {saving ? 'Saving…' : 'Save weekly check-in'}
               </button>
-              <button className="btn btn-ghost btn-small" onClick={() => void shareWithCoach()} disabled={!latestEntry}>
-                Share check-in with coach
+              <button className="btn btn-ghost btn-small" onClick={() => void shareWithCoach()} disabled={!currentWeekEntry}>
+                Send to coach
               </button>
             </div>
           </>

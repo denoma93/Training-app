@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Exercise, type Setting, type Workout, type WorkoutSet } from './db';
 import { setSetting } from './settings';
+import { MAX_DROP_STAGES } from './dropSets';
+import { validSupersetPairs, type SupersetPair } from './supersets';
 
 const VERSION = 1;
 /** Fixed name so saving to the same Files folder replaces the previous backup. */
@@ -74,18 +76,48 @@ export function parseBackup(input: unknown): BackupData {
     .map((e: any) => ({ ...e, muscle: e.muscle ?? 'Other', videos: arr(e.videos), createdAt: num(e.createdAt) ? e.createdAt : 0 }));
   const workouts: Workout[] = arr(data.workouts)
     .filter((w: any) => str(w?.id) && num(w?.startedAt))
-    .map((w: any) => ({ ...w, endedAt: num(w.endedAt) ? w.endedAt : undefined, exerciseIds: arr(w.exerciseIds).filter(str) }));
+    .map((w: any) => {
+      const exerciseIds = arr(w.exerciseIds).filter(str);
+      const supersetPairs: SupersetPair[] | undefined = Array.isArray(w.supersetPairs)
+        ? w.supersetPairs.flatMap((pair: any) =>
+          Array.isArray(pair) && pair.length === 2 && str(pair[0]) && str(pair[1])
+            ? [[pair[0], pair[1]]]
+            : [],
+        )
+        : undefined;
+      return {
+        ...w,
+        endedAt: num(w.endedAt) ? w.endedAt : undefined,
+        exerciseIds,
+        supersetPairs: supersetPairs && validSupersetPairs(exerciseIds, supersetPairs) ? supersetPairs : undefined,
+      };
+    });
   const startOf = new Map(workouts.map((w) => [w.id, w.startedAt]));
   const sets: WorkoutSet[] = arr(data.sets)
     .filter((x: any) => str(x?.id) && str(x?.exerciseId) && startOf.has(x?.workoutId))
-    .map((x: any) => ({
-      ...x,
-      order: num(x.order) ? x.order : 0,
-      weight: num(x.weight) ? x.weight : null,
-      reps: num(x.reps) ? x.reps : null,
-      done: !!x.done,
-      performedAt: startOf.get(x.workoutId)!,
-    }));
+    .flatMap((x: any) => {
+      const dropGroupId = str(x.dropGroupId) ? x.dropGroupId : undefined;
+      const dropGroupOrder = num(x.dropGroupOrder) && Number.isInteger(x.dropGroupOrder) && x.dropGroupOrder >= 0
+        ? x.dropGroupOrder
+        : undefined;
+      const dropIndex = num(x.dropIndex) && Number.isInteger(x.dropIndex) && x.dropIndex > 0 && x.dropIndex <= MAX_DROP_STAGES
+        ? x.dropIndex
+        : undefined;
+      const hasDropMetadata = x.dropGroupId != null || x.dropGroupOrder != null || x.dropIndex != null;
+      const hasDropGroup = dropGroupId !== undefined && dropGroupOrder !== undefined;
+      if (hasDropMetadata && (!hasDropGroup || (x.dropIndex != null && dropIndex === undefined))) return [];
+      return [{
+        ...x,
+        order: num(x.order) ? x.order : 0,
+        weight: num(x.weight) ? x.weight : null,
+        reps: num(x.reps) ? x.reps : null,
+        done: !!x.done,
+        dropGroupId: hasDropGroup ? dropGroupId : undefined,
+        dropGroupOrder: hasDropGroup ? dropGroupOrder : undefined,
+        dropIndex: hasDropGroup ? dropIndex : undefined,
+        performedAt: startOf.get(x.workoutId)!,
+      }];
+    });
   const settings: Setting[] = arr(data.settings).filter((x: any) => str(x?.key) && !LOCAL_ONLY.has(x.key));
   return { app: 'training-app', version: num(data.version) ? data.version : 1, exportedAt: str(data.exportedAt) ? data.exportedAt : '', exercises, workouts, sets, settings };
 }

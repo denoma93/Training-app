@@ -16,11 +16,17 @@ export function ExercisePicker({
   onClose,
   onPick,
   exclude = [],
+  title = 'Add exercise',
+  onlyMuscle,
+  allowCreate = true,
 }: {
   open: boolean;
   onClose: () => void;
   onPick: (exerciseId: string) => void;
   exclude?: string[];
+  title?: string;
+  onlyMuscle?: string;
+  allowCreate?: boolean;
 }) {
   const [q, setQ] = useState('');
   const [muscle, setMuscle] = useState<string | null>(null);
@@ -33,7 +39,7 @@ export function ExercisePicker({
     const needle = q.trim().toLowerCase();
     return (exercises ?? [])
       .filter((e) => !exclude.includes(e.id))
-      .filter((e) => !muscle || (muscle === FAV ? e.favorite : e.muscle === muscle))
+      .filter((e) => onlyMuscle ? e.muscle === onlyMuscle : !muscle || (muscle === FAV ? e.favorite : e.muscle === muscle))
       .filter((e) => !needle || e.name.toLowerCase().includes(needle))
       .sort(
         (a, b) =>
@@ -41,13 +47,15 @@ export function ExercisePicker({
           (latest?.get(b.id)?.date ?? 0) - (latest?.get(a.id)?.date ?? 0) ||
           a.name.localeCompare(b.name),
       );
-  }, [exercises, latest, q, muscle, exclude]);
+  }, [exercises, latest, q, muscle, exclude, onlyMuscle]);
 
-  const exact = exercises?.some((e) => e.name.toLowerCase() === q.trim().toLowerCase());
+  const exact = exercises?.some((e) =>
+    e.name.toLowerCase() === q.trim().toLowerCase() && (!onlyMuscle || e.muscle === onlyMuscle),
+  );
 
   async function create() {
     const id = uid();
-    await db.exercises.add({ id, name: q.trim(), muscle: muscle ?? 'Other', videos: [], createdAt: Date.now() });
+    await db.exercises.add({ id, name: q.trim(), muscle: onlyMuscle ?? muscle ?? 'Other', videos: [], createdAt: Date.now() });
     pick(id);
   }
 
@@ -58,19 +66,22 @@ export function ExercisePicker({
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Add exercise" tall>
+    <Sheet open={open} onClose={onClose} title={title} tall>
       <div className="search">
         <Icon name="search" size={18} />
         <input placeholder="Search exercises" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="chips scroll-x">
-        {[FAV, ...MUSCLE_GROUPS].map((m) => (
-          <button key={m} className={`chip ${muscle === m ? 'on' : ''}`} onClick={() => setMuscle(muscle === m ? null : m)}>
-            {m}
-          </button>
-        ))}
-      </div>
-      {q.trim() && !exact && (
+      {!onlyMuscle && (
+        <div className="chips scroll-x">
+          {[FAV, ...MUSCLE_GROUPS].map((m) => (
+            <button key={m} className={`chip ${muscle === m ? 'on' : ''}`} onClick={() => setMuscle(muscle === m ? null : m)}>
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
+      {onlyMuscle && <p className="muted small">Choose an exercise targeting {onlyMuscle}.</p>}
+      {allowCreate && q.trim() && !exact && (
         <button className="row create-row" onClick={create}>
           <Icon name="plus" />
           <span>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './lib/db';
@@ -17,11 +17,10 @@ import ReversePage from './pages/ReversePage';
 import OffSeasonPage from './pages/OffSeasonPage';
 import { Icon } from './components/Icon';
 import { applyTheme, useSettings } from './lib/settings';
-import { nextWeeklyReportAt } from './lib/report';
 
 const TABS = [
   ['/', 'dumbbell', 'Today'],
-  ['/history', 'calendar', 'My Plan'],
+  ['/history', 'calendar', 'My Plans'],
   ['/stats', 'chart', 'Stats'],
   ['/settings', 'settings', 'Settings'],
 ] as const;
@@ -35,7 +34,6 @@ const tabIndex = (path: string) => {
 };
 
 export default function App() {
-  const [reportClock, setReportClock] = useState(0);
   const active = useLiveQuery(() => db.workouts.filter((w) => w.endedAt == null).count(), []);
   const location = useLocation();
   const tab = tabIndex(location.pathname);
@@ -43,13 +41,6 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.haptics = haptics ? 'on' : 'off';
   }, [haptics]);
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setReportClock((tick) => tick + 1),
-      Math.max(0, nextWeeklyReportAt() - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [reportClock]);
   const settingsLoaded = useLiveQuery(() => db.settings.count(), []) !== undefined;
   // Wait for settings to load so the saved theme isn't briefly replaced by the default.
   useEffect(() => {
