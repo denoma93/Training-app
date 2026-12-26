@@ -69,4 +69,40 @@ describe('coach nutrition review', () => {
     expect(ingredientAlternatives(option.ingredients[0])).toEqual([]);
     expect(reviewComplete({ ...createWeeklyPlan(), mealSlots: [{ id: 'm', name: 'Meal', options: [option] }] })).toBe(false);
   });
+
+  it('accepts and saves complete manual values, including zero, without a food match', async () => {
+    const ingredient: MealIngredient = {
+      id: 'i', name: 'Whey', amount: '30', unit: 'g',
+      nutrition: { calories: 400, protein: 80, carbs: 10, fat: 0 },
+    };
+    const option = { id: 'o', name: 'Whey', instructions: '', ingredients: [ingredient] };
+    const plan = createWeeklyPlan();
+    plan.mealSlots = [{ id: 'm', name: 'Meal', options: [option] }];
+
+    expect(reviewComplete(plan)).toBe(true);
+    expect(nutritionForMeal(option).values).toEqual({ calories: 120, protein: 24, carbs: 3, fat: 0 });
+    expect(ingredientAlternatives(ingredient).length).toBeGreaterThan(0);
+    await saveWeeklyPlan(plan);
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual(plan.mealSlots);
+  });
+
+  it('blocks manual values that are incomplete, invalid or lack a gram weight', () => {
+    const ingredient: MealIngredient = {
+      id: 'i', name: 'Whey', amount: '30', unit: 'g',
+      nutrition: { calories: 400, protein: 80, carbs: 10 },
+    };
+    const plan = createWeeklyPlan();
+    plan.mealSlots = [{ id: 'm', name: 'Meal', options: [{ id: 'o', name: 'Whey', instructions: '', ingredients: [ingredient] }] }];
+    expect(reviewComplete(plan)).toBe(false);
+    ingredient.nutrition!.fat = -1;
+    expect(reviewComplete(plan)).toBe(false);
+    ingredient.nutrition!.fat = NaN;
+    expect(reviewComplete(plan)).toBe(false);
+    ingredient.nutrition!.fat = 0;
+    ingredient.unit = 'scoop';
+    expect(reviewComplete(plan)).toBe(false);
+    ingredient.unit = 'g';
+    ingredient.amount = '';
+    expect(reviewComplete(plan)).toBe(false);
+  });
 });

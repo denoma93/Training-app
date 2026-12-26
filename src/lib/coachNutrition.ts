@@ -131,6 +131,5 @@ export function ingredientAlternatives(ingredient: MealIngredient): MealIngredie
 
 export function reviewComplete(plan: WeeklyPlan): boolean {
   return plan.mealSlots.every((meal) => meal.options.length > 0 &&
-    meal.options.every((option) => !nutritionForMeal(option).incomplete &&
-      option.ingredients.every((ingredient) => !!ingredient.nutritionSource)));
+    meal.options.every((option) => !nutritionForMeal(option).incomplete));
 }

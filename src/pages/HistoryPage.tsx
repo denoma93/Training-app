@@ -427,7 +427,7 @@ export default function HistoryPage() {
                   onChange={(plan) => setCoachPreview((current) => current ? { ...current, plan } : current)}
                 />
                 {!reviewComplete(coachPreview.plan) && (
-                  <p className="error small" role="status">Match every ingredient and enter its weight in grams before importing.</p>
+                  <p className="error small" role="status">Match each ingredient or enter its nutrition values, and enter its weight in grams before importing.</p>
                 )}
               </>
             )}
