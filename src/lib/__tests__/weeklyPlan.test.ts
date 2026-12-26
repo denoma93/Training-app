@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
-import { createWeeklyPlan, getArchivedWeeklyPlans, getCurrentWeeklyPlan, saveWeeklyPlan, weekdayForDate } from '../weeklyPlan';
+import { createWeeklyPlan, deleteWorkoutFromLibrary, getArchivedWeeklyPlans, getCurrentWeeklyPlan, getWorkoutLibrary, saveWeeklyPlan, saveWorkoutToLibrary, weekdayForDate, workoutTemplateForDay } from '../weeklyPlan';
 import { moveSupersetBlock, supersetBlocks, validSupersetPairs } from '../supersets';
 
 describe('weekly plan', () => {
@@ -20,7 +20,7 @@ describe('weekly plan', () => {
     next.cardioDays.friday = { minutes: 25 };
     await saveWeeklyPlan(next);
 
-    expect(await getCurrentWeeklyPlan()).toEqual(next);
+    expect(await getCurrentWeeklyPlan()).toEqual({ ...next, workouts: first.workouts });
     expect(await getArchivedWeeklyPlans()).toMatchObject([{ ...first, archivedAt: expect.any(Number) }]);
   });
 
@@ -122,7 +122,7 @@ describe('weekly plan', () => {
     expect(validSupersetPairs(ids, [['a', 'c']])).toBe(false);
   });
 
-  it('moves legacy saved workouts into a plan and clears the separate list', async () => {
+  it('migrates legacy saved workouts into the library when saving a plan', async () => {
     const workout = {
       id: 'legacy-workout',
       name: 'Legacy workout',
@@ -137,7 +137,37 @@ describe('weekly plan', () => {
     await saveWeeklyPlan(plan);
 
     expect(await getCurrentWeeklyPlan()).toMatchObject({ workouts: [workout], gymDays: { monday: workout.id } });
+    expect(await getWorkoutLibrary()).toEqual([workout]);
     expect((await db.settings.get('workoutTemplates'))?.value).toEqual([]);
+  });
+
+  it('saves and edits a workout independently while keeping its scheduled day linked', async () => {
+    const workout = { id: 'upper', name: 'Upper', exerciseIds: ['row'], setLayouts: { row: [false] } };
+    await saveWorkoutToLibrary(workout);
+    expect(await getCurrentWeeklyPlan()).toBeNull();
+    const plan = createWeeklyPlan('Week', await getWorkoutLibrary());
+    plan.gymDays.monday = workout.id;
+    await saveWeeklyPlan(plan);
+    await saveWorkoutToLibrary({ ...workout, name: 'Updated upper' });
+    expect(workoutTemplateForDay(await getCurrentWeeklyPlan(), 'monday')?.name).toBe('Updated upper');
+    const next = createWeeklyPlan('Next week');
+    await saveWeeklyPlan(next);
+    expect(await getWorkoutLibrary()).toMatchObject([{ id: workout.id, name: 'Updated upper' }]);
+  });
+
+  it('keeps existing workouts on coach-style plan replacement and clears assignments on deletion', async () => {
+    const old = { id: 'old', name: 'Old', exerciseIds: ['row'], setLayouts: { row: [false] } };
+    const imported = { id: 'imported', name: 'Imported', exerciseIds: ['squat'], setLayouts: { squat: [false] } };
+    const first = createWeeklyPlan('First', [old]);
+    first.gymDays.monday = old.id;
+    await saveWeeklyPlan(first);
+    const next = createWeeklyPlan('Imported', [imported]);
+    next.gymDays.friday = imported.id;
+    await saveWeeklyPlan(next);
+    expect((await getWorkoutLibrary()).map((workout) => workout.id)).toEqual(['old', 'imported']);
+    await deleteWorkoutFromLibrary(imported.id);
+    expect(await getCurrentWeeklyPlan()).toMatchObject({ gymDays: {}, workouts: [old] });
+    expect((await getArchivedWeeklyPlans())[0].gymDays.monday).toBe(old.id);
   });
 
   it('maps local calendar dates to weekdays with Monday as the first day', () => {

@@ -9,6 +9,7 @@ import {
   getDailyChecklistTasks,
   getDailyChecklistTemplates,
   localDayKey,
+  scheduledDailyTasks,
   saveDailyChecklistTemplate,
   saveDailyChecklistTasks,
   setDailyTaskCompletion,
@@ -27,8 +28,20 @@ import { DailyCelebration } from './DailyCelebration';
 import { getSeasonState } from '../lib/seasonStorage';
 import { prepProgress } from '../lib/seasons';
 
-export function DailyChecklist({ workoutActive = false, compact = false }: { workoutActive?: boolean; compact?: boolean }) {
-  const [day, setDay] = useState(localDayKey);
+export function DailyChecklist({
+  workoutActive = false,
+  compact = false,
+  date,
+  onWorkoutStarted,
+}: {
+  workoutActive?: boolean;
+  compact?: boolean;
+  date?: string;
+  onWorkoutStarted?: () => void;
+}) {
+  const [today, setToday] = useState(localDayKey);
+  const day = date ?? today;
+  const isToday = day === today;
   const configuredTasks = useLiveQuery(getDailyChecklistTasks, []);
   const entryResult = useLiveQuery(() => getDailyChecklistEntry(day), [day]);
   const currentPlan = useLiveQuery(getCurrentWeeklyPlan, []);
@@ -41,7 +54,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
   const [celebrating, setCelebrating] = useState(false);
   const previousCompletion = useRef<{ date: string; signature: string; done: boolean } | null>(null);
   const tasks = configuredTasks ?? DEFAULT_DAILY_TASKS;
-  const entry = entryResult ?? emptyDailyChecklistEntry(day);
+  const entry = entryResult?.date === day ? entryResult : emptyDailyChecklistEntry(day);
   const weekday = weekdayForDate(day);
   const activeSeason = seasonState?.profiles.find((profile) => profile.id === seasonState.activeSeasonId);
   const prep = activeSeason ? prepProgress(activeSeason, day) : null;
@@ -49,11 +62,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
   const mealSlots = currentPlan?.mealSlots ?? [];
   const gymTemplate = workoutTemplateForDay(currentPlan ?? null, weekday);
   const plannedGymId = currentPlan?.gymDays[weekday];
-  const enabledTasks = tasks.filter((task) =>
-    task.enabled &&
-    (task.type !== 'gym' || !!plannedGymId) &&
-    (task.type !== 'cardio' || !!cardioPlan),
-  );
+  const enabledTasks = scheduledDailyTasks(tasks, currentPlan ?? null, day);
   const completedTasks = enabledTasks.filter((task) => entry.completedIds.includes(task.id));
   const pendingTasks = enabledTasks.filter((task) => !entry.completedIds.includes(task.id));
   const completedCount = completedTasks.length;
@@ -68,13 +77,14 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
       previous?.date === day &&
       previous.signature === taskSignature &&
       !previous.done &&
-      allDone
+      allDone &&
+      isToday
     ) setCelebrating(true);
     previousCompletion.current = { date: day, signature: taskSignature, done: allDone };
-  }, [allDone, configuredTasks, currentPlan, day, entryResult, taskSignature]);
+  }, [allDone, configuredTasks, currentPlan, day, entryResult, isToday, taskSignature]);
 
   useEffect(() => {
-    const refreshDay = () => setDay(localDayKey());
+    const refreshDay = () => setToday(localDayKey());
     const timer = window.setInterval(refreshDay, 30_000);
     window.addEventListener('focus', refreshDay);
     document.addEventListener('visibilitychange', refreshDay);
@@ -88,7 +98,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
   function updateEntry(update: (current: DailyChecklistEntry) => DailyChecklistEntry) {
     setError('');
     void updateDailyChecklistEntry(day, update).catch((reason: unknown) => {
-      setError(`Couldn't save today's checklist: ${reason instanceof Error ? reason.message : String(reason)}`);
+      setError(`Couldn't save this day's checklist: ${reason instanceof Error ? reason.message : String(reason)}`);
     });
   }
 
@@ -112,6 +122,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
       if (plannedGymId && !gymTemplate) throw new Error('Workout plan missing. Choose another plan in My Plan.');
       if (gymTemplate) await startWorkoutFromTemplate(gymTemplate);
       else await startWorkout();
+      onWorkoutStarted?.();
     } catch (reason) {
       setError(`Couldn't start workout: ${reason instanceof Error ? reason.message : String(reason)}`);
     } finally {
@@ -134,7 +145,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
         <div className="daily-task-content">
           <div className="daily-task-heading">
             <strong>{task.label}</strong>
-            {task.type === 'gym' && workoutActive && <span className="daily-status">Workout in progress</span>}
+            {task.type === 'gym' && workoutActive && isToday && <span className="daily-status">Workout in progress</span>}
           </div>
           {task.type === 'weight' && (
             <div className="daily-task-input">
@@ -147,7 +158,10 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
               <span>{unit}</span>
             </div>
           )}
-          {task.type === 'gym' && !workoutActive && (
+          {task.type === 'gym' && !isToday && (
+            <p className="muted small">Workouts can be started from today's checklist.</p>
+          )}
+          {task.type === 'gym' && isToday && !workoutActive && (
             <>
               {plannedGymId && !gymTemplate && <p className="error small" role="alert">Workout plan is missing. Choose another plan in My Plan.</p>}
               <button
@@ -195,7 +209,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
     <>
       {mealSlots.length > 0 && (
         <section className="card daily-meal-plan">
-          <h2>Today's meal plan</h2>
+          <h2>{isToday ? "Today's meal plan" : 'Meal plan'}</h2>
           {mealSlots.map((meal) => {
             const selected = meal.options.find((option) => option.id === entry.mealChoices[meal.id]);
             return (
@@ -219,6 +233,9 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
                         {selected.ingredients.map((ingredient) => (
                           <li key={ingredient.id}>
                             <strong>{ingredient.name}</strong> · {ingredient.amount} {ingredient.unit}
+                            {ingredient.nutritionSource && (
+                              <span className="muted small"> · Estimated using {ingredient.nutritionSource.name}</span>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -233,7 +250,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
       )}
       <div className="daily-task-list">{pendingTasks.map(renderTask)}</div>
       {enabledTasks.length === 0 && <p className="muted center">Your list is empty. Add tasks using Edit.</p>}
-      {allDone && <p className="daily-complete" role="status">Everything is done for today! The list resets tomorrow.</p>}
+      {allDone && <p className="daily-complete" role="status">{isToday ? 'Everything is done for today! The list resets tomorrow.' : 'Everything is done for this day!'}</p>}
       {error && <p className="error small" role="alert">{error}</p>}
     </>
   );
@@ -246,7 +263,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
             <h1>{compact ? "Today's checklist" : 'COMPanion'}</h1>
             <p className="muted small">
               {new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(`${day}T12:00:00`))}
-              {!compact && " · Today's tasks"}
+              {!compact && (isToday ? " · Today's tasks" : ' · Daily tasks')}
             </p>
             {prep && (
               <p className="season-countdown" role="status">
@@ -272,7 +289,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
               </button>
             )}
           </div>
-          <progress value={completedCount} max={Math.max(enabledTasks.length, 1)} aria-label="Today's completed tasks" />
+          <progress value={completedCount} max={Math.max(enabledTasks.length, 1)} aria-label={isToday ? "Today's completed tasks" : 'Completed tasks for this day'} />
           {completedTasks.length > 0 && (
             <details className="daily-completed">
               <summary>Completed tasks ({completedTasks.length})</summary>

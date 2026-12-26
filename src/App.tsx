@@ -16,7 +16,7 @@ import OnPrepPage from './pages/OnPrepPage';
 import ReversePage from './pages/ReversePage';
 import OffSeasonPage from './pages/OffSeasonPage';
 import { Icon } from './components/Icon';
-import { applyTheme, useSettings } from './lib/settings';
+import { applyTheme, normalizeTheme, useSettings } from './lib/settings';
 
 const TABS = [
   ['/', 'dumbbell', 'Today'],
@@ -37,16 +37,16 @@ export default function App() {
   const active = useLiveQuery(() => db.workouts.filter((w) => w.endedAt == null).count(), []);
   const location = useLocation();
   const tab = tabIndex(location.pathname);
-  const { theme, haptics } = useSettings();
+  const { haptics } = useSettings();
+  const themeSetting = useLiveQuery(async () => ({ value: (await db.settings.get('theme'))?.value }), []);
   useEffect(() => {
     document.documentElement.dataset.haptics = haptics ? 'on' : 'off';
   }, [haptics]);
-  const settingsLoaded = useLiveQuery(() => db.settings.count(), []) !== undefined;
   // Wait for settings to load so the saved theme isn't briefly replaced by the default.
   useEffect(() => {
-    if (!settingsLoaded) return;
-    applyTheme(theme);
-  }, [theme, settingsLoaded]);
+    if (!themeSetting) return;
+    applyTheme(normalizeTheme(themeSetting.value));
+  }, [themeSetting]);
   return (
     <div className="app">
       <main className="main">
