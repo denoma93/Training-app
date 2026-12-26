@@ -11,7 +11,7 @@ import {
   prepReportProgress,
 } from '../seasons';
 import { getSeasonState } from '../seasonStorage';
-import { createWeeklyPlan, getCurrentWeeklyPlan, saveWeeklyPlan } from '../weeklyPlan';
+import { createWeeklyPlan, deleteWorkoutFromLibrary, getCurrentWeeklyPlan, getWorkoutLibrary, saveWeeklyPlan } from '../weeklyPlan';
 
 describe('season profiles', () => {
   beforeEach(async () => {
@@ -63,5 +63,18 @@ describe('season profiles', () => {
     await extendReverseSeason(reverse.id, 2);
     const saved = (await getSeasonState()).profiles.find((profile) => profile.id === reverse.id);
     expect(saved).toMatchObject({ plannedWeeks: 12, extensionWeeks: 2 });
+  });
+
+  it('does not restore a deleted workout when switching back to a saved phase', async () => {
+    const workout = { id: 'upper', name: 'Upper', exerciseIds: ['row'], setLayouts: { row: [false] } };
+    const plan = createWeeklyPlan('Plan', [workout]);
+    plan.gymDays.monday = workout.id;
+    await saveWeeklyPlan(plan);
+    const phase = await createAndActivateSeason({ phase: 'off-season', name: 'Off season' }, '2026-01-01');
+    await deactivateSeason();
+    await deleteWorkoutFromLibrary(workout.id);
+    await activateSeason(phase.id);
+    expect(await getWorkoutLibrary()).toEqual([]);
+    expect(await getCurrentWeeklyPlan()).toMatchObject({ workouts: [], gymDays: {} });
   });
 });

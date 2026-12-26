@@ -1,6 +1,6 @@
 import { db, uid } from './db';
 import { syncSeasonConfig } from './seasonStorage';
-import { getCurrentWeeklyPlan, weekdayForDate } from './weeklyPlan';
+import { getCurrentWeeklyPlan, weekdayForDate, type WeeklyPlan } from './weeklyPlan';
 
 export type DailyTaskType = 'weight' | 'meal' | 'gym' | 'cardio' | 'steps' | 'other' | 'check';
 export type CardioPeriod = '' | 'fasted' | 'morning' | 'evening' | 'post-workout';
@@ -81,6 +81,25 @@ export function weekStartLocalDayKey(date: string): string {
   const weekStart = new Date(`${date}T12:00:00`);
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
   return localDayKey(weekStart);
+}
+
+export function shiftLocalDayKey(date: string, days: number): string {
+  const shifted = new Date(`${date}T12:00:00`);
+  shifted.setDate(shifted.getDate() + days);
+  return localDayKey(shifted);
+}
+
+export function weekLocalDayKeys(date: string): string[] {
+  const start = weekStartLocalDayKey(date);
+  return Array.from({ length: 7 }, (_, index) => shiftLocalDayKey(start, index));
+}
+
+export function isoWeekNumber(date: string): number {
+  const local = new Date(`${date}T12:00:00`);
+  const thursday = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate()));
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
+  return Math.ceil(((thursday.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 }
 
 export function recentLocalDayKeys(count: number, today = new Date()): string[] {
@@ -278,6 +297,10 @@ export async function deleteDailyChecklistTemplate(id: string): Promise<DailyChe
 
 export async function getScheduledDailyTasks(date: string): Promise<DailyChecklistTask[]> {
   const [tasks, plan] = await Promise.all([getDailyChecklistTasks(), getCurrentWeeklyPlan()]);
+  return scheduledDailyTasks(tasks, plan, date);
+}
+
+export function scheduledDailyTasks(tasks: DailyChecklistTask[], plan: WeeklyPlan | null, date: string): DailyChecklistTask[] {
   const weekday = weekdayForDate(date);
   return tasks.filter((task) =>
     task.enabled &&

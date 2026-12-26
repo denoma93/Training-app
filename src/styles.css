@@ -139,6 +139,20 @@ h2 { font-size: 1.0625rem; font-weight: 600; }
 
 /* Cards & lists */
 .card { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--radius); padding: 16px; }
+.week-overview { display: flex; flex-direction: column; gap: 12px; }
+.week-header, .week-range { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.week-header h1 { margin: 0 0 4px; font-size: 1.8rem; }
+.week-header p, .week-plan-note { margin: 0; }
+.week-navigation { display: flex; align-items: center; white-space: nowrap; }
+.week-navigation strong { font-size: 0.9rem; }
+.week-days { display: flex; flex-direction: column; gap: 8px; }
+.week-day { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; width: 100%; text-align: left; }
+.week-day.is-today { border-color: var(--accent); background: var(--done); }
+.week-day-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.week-today { color: var(--accent); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+.week-day-details { grid-column: 1; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 0.85rem; }
+.week-day > svg { grid-column: 2; grid-row: 1 / 3; color: var(--muted); }
+.week-resume { justify-content: space-between; white-space: normal; text-align: left; }
 .daily-checklist { display: flex; flex-direction: column; gap: 12px; }
 .daily-checklist-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .daily-checklist-head h1 { margin: 0 0 4px; font-size: 1.8rem; }
@@ -422,6 +436,12 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .coach-plan-preview { display: flex; flex-direction: column; gap: 10px; }
 .coach-plan-preview > p { margin: 0; }
+.coach-nutrition-review, .coach-nutrition-meal, .coach-nutrition-option, .coach-nutrition-ingredient { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.coach-nutrition-meal, .coach-nutrition-option { padding: 12px; }
+.coach-nutrition-option p, .coach-nutrition-review p { margin: 0; }
+.coach-nutrition-ingredient { border-top: 1px solid var(--border); padding-top: 10px; }
+.coach-nutrition-review label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
+.coach-nutrition-review select, .coach-nutrition-review input { min-width: 0; width: 100%; }
 .weekly-plan-workouts { display: flex; flex-direction: column; gap: 10px; }
 .weekly-plan-workouts-heading, .weekly-plan-workout, .weekly-workout-exercise-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .weekly-plan-workouts-heading h3 { margin: 0; font-size: 1rem; }
@@ -430,12 +450,28 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-nutrition h3 { margin: 0; font-size: 1rem; }
 .weekly-plan-nutrition > p { margin: -6px 0 0; }
 .weekly-plan-meal-slot, .weekly-plan-meal-option { padding: 12px; }
-.weekly-plan-meal-option-heading { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 8px; align-items: end; }
+.weekly-plan-meal-option-heading { display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 8px; align-items: end; }
 .weekly-plan-meal-option-heading label, .weekly-plan-ingredient label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.8rem; }
-.weekly-plan-ingredient { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(56px, 0.7fr) minmax(64px, 0.7fr) 36px; gap: 6px; align-items: end; }
+.weekly-plan-ingredient { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(56px, 0.7fr) minmax(64px, 0.7fr) 40px; gap: 6px; align-items: end; }
+.nutrition-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.nutrition-values label, .weekly-plan-nutrition > label, .weekly-plan-meal-slot > label, .weekly-plan-ingredients > label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
+.nutrition-values input { min-width: 0; width: 100%; }
+.nutrition-ingredient-values { grid-column: 1 / -1; }
+.nutrition-ingredient-values summary { cursor: pointer; }
+.nutrition-totals { display: flex; flex-direction: column; gap: 4px; }
+.nutrition-totals > div { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+.nutrition-totals p { margin: 0; }
+@media (max-width: 480px) {
+  .weekly-plan-ingredient { grid-template-columns: repeat(2, minmax(0, 1fr)) 40px; }
+  .weekly-plan-ingredient > label:first-child { grid-column: 1 / -1; }
+}
 .weekly-workout-item { display: flex; flex-direction: column; gap: 6px; }
 .weekly-plan-workout { padding: 12px; }
 .weekly-plan-workout p { margin: 4px 0 0; }
+.workout-suggestions summary { cursor: pointer; font-weight: 600; }
+.workout-suggestions p { margin: 8px 0; }
+.workout-suggestion-list { display: flex; flex-direction: column; gap: 6px; }
+.workout-suggestion-list .btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
 .weekly-workout-exercise-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .superset-badge { border-radius: 999px; padding: 3px 7px; background: var(--accent-fill); color: var(--accent-ink); font-size: 0.72rem; font-weight: 650; white-space: nowrap; }
 .superset-link.is-linked { color: var(--accent); border-color: var(--accent); }

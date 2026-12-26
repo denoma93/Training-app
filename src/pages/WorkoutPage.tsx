@@ -1,40 +1,105 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, uid, type Workout } from '../lib/db';
 import { deleteWorkout, finishWorkout, setWorkoutTimingEnabled, templateFromWorkout, workoutHasWeightRepChanges } from '../lib/workout';
 import { defaultWorkoutName, formatDuration } from '../lib/format';
 import { WorkoutEditor } from '../components/WorkoutEditor';
-import { ReportBanner } from '../components/ReportBanner';
 import { BackupReminder, RestoreCard } from '../components/BackupCards';
 import { Icon } from '../components/Icon';
 import { volume } from '../lib/stats';
-import { getWorkoutTemplates, useSettings } from '../lib/settings';
+import { useSettings } from '../lib/settings';
 import { wakeLockEffect } from '../lib/device';
 import { confirmPause } from '../lib/fx';
-import { localDayKey, markDailyGymComplete } from '../lib/dailyChecklist';
+import { localDayKey, markDailyGymComplete, weekStartLocalDayKey } from '../lib/dailyChecklist';
 import { DailyChecklist } from '../components/DailyChecklist';
-import { createWeeklyPlan, getCurrentWeeklyPlan, saveWeeklyPlan } from '../lib/weeklyPlan';
+import { WeekOverview } from '../components/WeekOverview';
+import { getWorkoutLibrary, saveWorkoutToLibrary } from '../lib/weeklyPlan';
 import { Seg } from '../components/Seg';
 import { workoutDurationMs } from '../lib/workoutTiming';
 import { Sheet } from '../components/Sheet';
 
 export default function WorkoutPage() {
+  const [today, setToday] = useState(localDayKey);
+  const [weekStart, setWeekStart] = useState(() => weekStartLocalDayKey(localDayKey()));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [view, setView] = useState<'week' | 'day' | 'workout'>('week');
+  const previousToday = useRef(today);
   const active = useLiveQuery(
     async () => (await db.workouts.filter((w) => w.endedAt == null).first()) ?? null,
     [],
   );
-  if (active === undefined) return null;
-  return active ? (
-    <>
-      <div className="page">
-        <DailyChecklist workoutActive compact />
-      </div>
-      <ActiveWorkout workout={active} />
-    </>
-  ) : <StartScreen />;
-}
+  useEffect(() => {
+    const refreshDay = () => setToday(localDayKey());
+    const timer = window.setInterval(refreshDay, 30_000);
+    window.addEventListener('focus', refreshDay);
+    document.addEventListener('visibilitychange', refreshDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshDay);
+      document.removeEventListener('visibilitychange', refreshDay);
+    };
+  }, []);
+  useEffect(() => {
+    const previousWeek = weekStartLocalDayKey(previousToday.current);
+    setWeekStart((current) => current === previousWeek ? weekStartLocalDayKey(today) : current);
+    previousToday.current = today;
+  }, [today]);
 
+  if (active === undefined) return null;
+  const showWorkout = view === 'workout' && !!active;
+  const showDay = view === 'day' && !!selectedDay;
+  return (
+    <>
+      {!showWorkout && (
+        <div className="page">
+          {active && (
+            <button className="btn btn-accent btn-block week-resume" onClick={() => setView('workout')}>
+              <span><Icon name="play" size={16} /> Workout in progress · {active.name || defaultWorkoutName(active.startedAt)}</span>
+              <Icon name="chevronRight" size={18} />
+            </button>
+          )}
+          {showDay ? (
+            <>
+              <button className="back" onClick={() => setView('week')}>
+                <Icon name="chevronLeft" /> Week overview
+              </button>
+              <DailyChecklist
+                date={selectedDay}
+                workoutActive={!!active}
+                onWorkoutStarted={() => setView('workout')}
+              />
+            </>
+          ) : (
+            <>
+              <WeekOverview
+                today={today}
+                weekStart={weekStart}
+                onWeekChange={setWeekStart}
+                onSelectDay={(day) => { setSelectedDay(day); setView('day'); }}
+              />
+              <RestoreCard />
+              <BackupReminder />
+            </>
+          )}
+        </div>
+      )}
+      {active && (
+        <div hidden={!showWorkout}>
+          {showWorkout && (
+            <div className="page">
+              <button className="back" onClick={() => setView('week')}>
+                <Icon name="chevronLeft" /> Week overview
+              </button>
+              <DailyChecklist workoutActive compact />
+            </div>
+          )}
+          <ActiveWorkout workout={active} />
+        </div>
+      )}
+    </>
+  );
+}
 function useNow(interval = 1000) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -65,7 +130,7 @@ function ActiveWorkout({ workout }: { workout: Workout }) {
 
   async function saveAsPlan() {
     if (savingPlan || workout.exerciseIds.length === 0) return;
-    const enteredName = prompt('Save this workout to Current Plan', workout.name || defaultWorkoutName(workout.startedAt));
+    const enteredName = prompt('Save this workout to My Workouts', workout.name || defaultWorkoutName(workout.startedAt));
     if (enteredName == null) return;
     const name = enteredName.trim();
     if (!name) {
@@ -78,21 +143,18 @@ function ActiveWorkout({ workout }: { workout: Workout }) {
     setPlanMessage('');
     setPlanError('');
     try {
-      const currentPlan = await getCurrentWeeklyPlan() ?? createWeeklyPlan('My Plan', await getWorkoutTemplates());
-      const existing = currentPlan.workouts.find((plan) => plan.name.trim().toLowerCase() === name.toLowerCase());
-      if (existing && !confirm(`Replace the workout “${existing.name}” in Current Plan?`)) return;
+      const workouts = await getWorkoutLibrary();
+      const existing = workouts.find((plan) => plan.name.trim().toLowerCase() === name.toLowerCase());
+      if (existing && !confirm(`Replace the workout “${existing.name}” in My Workouts?`)) return;
       const currentSets = await db.sets.where('workoutId').equals(workout.id).toArray();
       if (workout.exerciseIds.some((id) => !currentSets.some((set) => set.exerciseId === id && set.dropIndex == null))) {
         throw new Error('Each exercise needs at least one set before saving it to a plan.');
       }
       const template = templateFromWorkout(workout, currentSets, existing?.id ?? uid(), name);
-      const updated = existing
-        ? currentPlan.workouts.map((plan) => (plan.id === existing.id ? template : plan))
-        : [...currentPlan.workouts, template];
-      await saveWeeklyPlan({ ...currentPlan, workouts: updated });
-      setPlanMessage(existing ? 'Workout updated in Current Plan.' : 'Workout saved to Current Plan.');
+      await saveWorkoutToLibrary(template);
+      setPlanMessage(existing ? 'Workout updated in My Workouts.' : 'Workout saved to My Workouts.');
     } catch (error) {
-      setPlanError(`Could not save workout to My Plan: ${error instanceof Error ? error.message : String(error)}`);
+      setPlanError(`Could not save workout to My Workouts: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setSavingPlan(false);
     }
@@ -197,7 +259,7 @@ function ActiveWorkout({ workout }: { workout: Workout }) {
       <WorkoutEditor workout={workout} active />
 
       <button className="btn btn-block btn-ghost" onClick={saveAsPlan} disabled={savingPlan || workout.exerciseIds.length === 0}>
-        <Icon name="save" size={16} /> {savingPlan ? 'Saving…' : 'Save to My Plan'}
+        <Icon name="save" size={16} /> {savingPlan ? 'Saving…' : 'Save to My Workouts'}
       </button>
       {planError && <p className="error small center" role="alert">{planError}</p>}
       {planMessage && <p className="muted small center" role="status">{planMessage}</p>}
@@ -243,17 +305,6 @@ function ActiveWorkout({ workout }: { workout: Workout }) {
       >
         Discard workout
       </button>
-    </div>
-  );
-}
-
-function StartScreen() {
-  return (
-    <div className="page">
-      <DailyChecklist />
-      <RestoreCard />
-      <BackupReminder />
-      <ReportBanner />
     </div>
   );
 }

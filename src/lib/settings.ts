@@ -36,6 +36,7 @@ export const THEMES: { key: ThemeName; label: string; color: string; main: strin
 const RETIRED: Record<string, ThemeName> = { auto: 'dark', classic: 'dark', dawn: 'dark', sunset: 'dark', dusk: 'dark', sunrise: 'light', midday: 'light' };
 export function normalizeTheme(t: unknown): ThemeName {
   if (THEMES.some((x) => x.key === t)) return t as ThemeName;
+  if (t == null) return 'light';
   return (typeof t === 'string' && RETIRED[t]) || 'dark';
 }
 
@@ -63,7 +64,7 @@ export function savedTheme(): ThemeName {
   } catch {
     /* ignore */
   }
-  return 'dark';
+  return 'light';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -76,7 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   workoutTemplates: [],
   backupEvery: 'week',
   backupSnoozeUntil: 0,
-  theme: 'dark',
+  theme: 'light',
   haptics: true,
 };
 

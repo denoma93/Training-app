@@ -11,13 +11,17 @@ import {
   getDailyChecklistTasks,
   getDailyChecklistTemplates,
   getScheduledDailyTasks,
+  isoWeekNumber,
   markDailyGymComplete,
   saveDailyChecklistTemplate,
   saveDailyChecklistTasks,
+  scheduledDailyTasks,
   setDailyTaskCompletion,
+  shiftLocalDayKey,
   stepsForStats,
   updateDailyChecklistEntry,
   weeklyMorningWeightAverages,
+  weekLocalDayKeys,
 } from '../dailyChecklist';
 import { createWeeklyPlan, saveWeeklyPlan } from '../weeklyPlan';
 
@@ -25,6 +29,36 @@ describe('daily checklist', () => {
   beforeEach(async () => {
     await db.delete();
     await db.open();
+  });
+
+  it('navigates Monday-based weeks across year and daylight-saving boundaries', () => {
+    expect(weekLocalDayKeys('2027-01-01')).toEqual([
+      '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+      '2027-01-01', '2027-01-02', '2027-01-03',
+    ]);
+    expect(isoWeekNumber('2027-01-01')).toBe(53);
+    expect(isoWeekNumber('2027-01-04')).toBe(1);
+    expect(shiftLocalDayKey('2026-03-23', 7)).toBe('2026-03-30');
+    expect(weekLocalDayKeys('2026-03-29')[6]).toBe('2026-03-29');
+  });
+
+  it('uses the selected date and current schedule for each day in the week', async () => {
+    const plan = createWeeklyPlan();
+    plan.workouts = [{ id: 'legs', name: 'Legs', exerciseIds: ['squat'], setLayouts: { squat: [false] } }];
+    plan.gymDays.monday = 'legs';
+    plan.cardioDays.friday = { minutes: 25 };
+    const monday = scheduledDailyTasks(DEFAULT_DAILY_TASKS, plan, '2026-12-14');
+    const friday = scheduledDailyTasks(DEFAULT_DAILY_TASKS, plan, '2026-12-18');
+    expect(monday.some((task) => task.type === 'gym')).toBe(true);
+    expect(monday.some((task) => task.type === 'cardio')).toBe(false);
+    expect(friday.some((task) => task.type === 'gym')).toBe(false);
+    expect(friday.some((task) => task.type === 'cardio')).toBe(true);
+
+    await updateDailyChecklistEntry('2026-12-14', (entry) => ({ ...entry, completedIds: ['meal-1'] }));
+    await updateDailyChecklistEntry('2026-12-18', (entry) => ({ ...entry, completedIds: ['meal-1', 'cardio'] }));
+    const entries = await getDailyChecklistEntriesBetween('2026-12-14', '2026-12-20');
+    expect(monday.filter((task) => entries[0].completedIds.includes(task.id))).toHaveLength(1);
+    expect(friday.filter((task) => entries[1].completedIds.includes(task.id))).toHaveLength(2);
   });
 
   it('starts each date with an empty checklist entry', async () => {

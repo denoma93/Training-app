@@ -1,18 +1,21 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
+import { CoachNutritionReview } from '../components/CoachNutritionReview';
 import { Icon } from '../components/Icon';
 import { db, uid, type Exercise, type RepTarget, type WorkoutTemplate } from '../lib/db';
-import { useSettings } from '../lib/settings';
 import { MAX_COACH_PLAN_FILE_SIZE, parseCoachPlan, prepareCoachPlanImport, type CoachPlanImportPreview } from '../lib/coachPlan';
 import {
   createWeeklyPlan,
+  deleteWorkoutFromLibrary,
   getArchivedWeeklyPlans,
   getCurrentWeeklyPlan,
+  getWorkoutLibrary,
   MAX_MEALS_PER_DAY,
   MAX_MEAL_OPTIONS,
   MAX_MEAL_INGREDIENTS,
   saveWeeklyPlan,
+  saveWorkoutToLibrary,
   WEEKDAYS,
   type MealIngredient,
   type MealOption,
@@ -26,6 +29,9 @@ import { DEFAULT_REP_MAX, DEFAULT_REP_MIN } from '../lib/progression';
 import { RepTargetEditor } from '../components/RepTargetEditor';
 import { VariantPicker } from '../components/VariantPicker';
 import { cleanVariant } from '../lib/variations';
+import { BASIC_FOODS, foodIngredient, MEAL_SUGGESTIONS, NUTRIENTS, nutritionForMeal, nutritionForPlan, suggestedMeal, type NutritionValues } from '../lib/nutrition';
+import { prepareWorkoutSuggestion, WORKOUT_SUGGESTIONS } from '../lib/workoutSuggestions';
+import { prepareCoachNutrition, reviewComplete } from '../lib/coachNutrition';
 import {
   isSupersetPair,
   moveSupersetBlock,
@@ -43,12 +49,16 @@ interface EditingPlan {
 }
 
 export default function HistoryPage() {
-  const { workoutTemplates } = useSettings();
   const currentPlan = useLiveQuery(getCurrentWeeklyPlan, []);
+  const workouts = useLiveQuery(getWorkoutLibrary, []);
   const archivedPlans = useLiveQuery(getArchivedWeeklyPlans, []);
   const [selectedArchive, setSelectedArchive] = useState('');
   const [showPreviousPlans, setShowPreviousPlans] = useState(false);
   const [editingPlan, setEditingPlan] = useState<EditingPlan | null>(null);
+  const [editingWorkout, setEditingWorkout] = useState<WorkoutTemplate | null>(null);
+  const [suggestedExercises, setSuggestedExercises] = useState<Exercise[]>([]);
+  const [loadingSuggestion, setLoadingSuggestion] = useState(false);
+  const [workoutError, setWorkoutError] = useState('');
   const coachFileRef = useRef<HTMLInputElement>(null);
   const coachImportSection = useRef<PlanSection>('training');
   const [coachPreview, setCoachPreview] = useState<(CoachPlanImportPreview & { fileName: string }) | null>(null);
@@ -57,11 +67,11 @@ export default function HistoryPage() {
   const selectedHistoricalPlan = archivedPlans?.find((plan) => plan.id === selectedArchive);
   const hasTrainingPlan = currentPlan !== undefined && currentPlan !== null &&
     (Object.keys(currentPlan.gymDays).length > 0 || Object.keys(currentPlan.cardioDays).length > 0);
-  const hasNutritionPlan = !!currentPlan?.mealSlots.length;
+  const hasNutritionPlan = !!currentPlan && (currentPlan.mealSlots.length > 0 || !!currentPlan.nutritionGoals);
 
   function openPlanEditor(section: PlanSection, mode: PlanEditorMode) {
-    const base = currentPlan ?? createWeeklyPlan('My Plan', workoutTemplates);
-    const workouts = [...new Map([...workoutTemplates, ...base.workouts].map((workout) => [workout.id, workout])).values()];
+    if (!workouts) return;
+    const base = currentPlan ?? createWeeklyPlan('My Plan', workouts);
     const plan = {
       ...base,
       ...(mode === 'new'
@@ -69,7 +79,7 @@ export default function HistoryPage() {
             id: uid(),
             ...(section === 'training'
               ? { gymDays: {}, cardioDays: {} }
-              : { mealSlots: [] }),
+              : { mealSlots: [], nutritionGoals: undefined }),
           }
         : {}),
       workouts: structuredClone(workouts),
@@ -80,6 +90,20 @@ export default function HistoryPage() {
   async function savePlan(plan: WeeklyPlan) {
     await saveWeeklyPlan(plan);
     setEditingPlan(null);
+  }
+
+  async function openSuggestion(suggestion: typeof WORKOUT_SUGGESTIONS[number]) {
+    setWorkoutError('');
+    setLoadingSuggestion(true);
+    try {
+      const prepared = prepareWorkoutSuggestion(suggestion, await db.exercises.toArray());
+      setSuggestedExercises(prepared.newExercises);
+      setEditingWorkout(prepared.workout);
+    } catch (reason) {
+      setWorkoutError(`Could not open suggestion: ${reason instanceof Error ? reason.message : String(reason)}`);
+    } finally {
+      setLoadingSuggestion(false);
+    }
   }
 
   function chooseCoachPlanFile(section: PlanSection) {
@@ -100,9 +124,14 @@ export default function HistoryPage() {
       if (coachPlan.section !== section) {
         throw new Error(`This file contains a ${coachPlan.section} plan. Choose Import from Coach in the ${coachPlan.section} plan section.`);
       }
-      const basePlan = currentPlan ?? createWeeklyPlan(coachPlan.name, workoutTemplates);
+      if (!workouts) throw new Error('Workouts are still loading. Please try again.');
+      const basePlan = currentPlan ?? createWeeklyPlan(coachPlan.name, workouts);
       const prepared = prepareCoachPlanImport(coachPlan, basePlan, await db.exercises.toArray());
-      setCoachPreview({ ...prepared, fileName: file.name });
+      setCoachPreview({
+        ...prepared,
+        plan: prepared.section === 'nutrition' ? prepareCoachNutrition(prepared.plan) : prepared.plan,
+        fileName: file.name,
+      });
     } catch (reason) {
       setCoachImportStatus({
         section,
@@ -148,6 +177,68 @@ export default function HistoryPage() {
       <section className="weekly-plan-card">
         {currentPlan && <p className="muted small weekly-plan-current-name">Current plan set: {currentPlan.name}</p>}
         <div className="weekly-plan-sections">
+          <section className="card weekly-plan-section" aria-label="My Workouts">
+            <div className="weekly-plan-section-heading">
+              <h2>My Workouts</h2>
+              <button
+                className="btn btn-ghost btn-small"
+                disabled={workouts === undefined}
+                onClick={() => {
+                  setWorkoutError('');
+                  setSuggestedExercises([]);
+                  setEditingWorkout({ id: uid(), name: 'New workout', exerciseIds: [], setLayouts: {} });
+                }}
+              >
+                <Icon name="plus" size={16} /> Create workout
+              </button>
+            </div>
+            <p className="muted small">Create workouts here, then assign them to days in your training plan.</p>
+            <details className="workout-suggestions">
+              <summary>Workout suggestions</summary>
+              <p className="muted small">Choose a starting point and edit it before saving. Each exercise starts with three sets.</p>
+              <div className="workout-suggestion-list">
+                {WORKOUT_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    className="btn btn-ghost"
+                    key={suggestion.name}
+                    disabled={loadingSuggestion}
+                    onClick={() => void openSuggestion(suggestion)}
+                  >
+                    <strong>{suggestion.name}</strong>
+                    <span className="muted small">{suggestion.description}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
+            {workouts === undefined ? (
+              <p className="muted small">Loading workouts…</p>
+            ) : workouts.length ? (
+              <ul className="list weekly-plan-workout-list">
+                {workouts.map((workout) => (
+                  <li className="card weekly-plan-workout" key={workout.id}>
+                    <div>
+                      <strong>{workout.name}</strong>
+                      <p className="muted small">{workout.exerciseIds.length} exercises</p>
+                    </div>
+                    <div className="chips">
+                      <button className="icon-btn" onClick={() => { setWorkoutError(''); setSuggestedExercises([]); setEditingWorkout(structuredClone(workout)); }} aria-label={`Edit ${workout.name}`}>
+                        <Icon name="edit" size={16} />
+                      </button>
+                      <button className="icon-btn danger" onClick={() => {
+                        if (!confirm(`Delete “${workout.name}”? Scheduled days using it will be cleared.`)) return;
+                        setWorkoutError('');
+                        void deleteWorkoutFromLibrary(workout.id).catch((reason: unknown) =>
+                          setWorkoutError(`Could not delete workout: ${reason instanceof Error ? reason.message : String(reason)}`));
+                      }} aria-label={`Delete ${workout.name}`}>
+                        <Icon name="trash" size={16} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="muted small">No workouts yet.</p>}
+            {workoutError && <p className="error small" role="alert">{workoutError}</p>}
+          </section>
           <section className="card weekly-plan-section" aria-label="Training plan">
             <div className="weekly-plan-section-heading">
               <h2>Training plan</h2>
@@ -155,20 +246,20 @@ export default function HistoryPage() {
                 <button
                   className="btn btn-ghost btn-small"
                   onClick={() => openPlanEditor('training', hasTrainingPlan ? 'edit' : 'create')}
-                  disabled={currentPlan === undefined}
+                  disabled={currentPlan === undefined || workouts === undefined}
                 >
                   <Icon name={hasTrainingPlan ? 'edit' : 'plus'} size={16} />
                   {hasTrainingPlan ? 'Edit training plan' : 'Set up training plan'}
                 </button>
                 {hasTrainingPlan && (
-                  <button className="btn btn-ghost btn-small" onClick={() => openPlanEditor('training', 'new')}>
+                  <button className="btn btn-ghost btn-small" disabled={workouts === undefined} onClick={() => openPlanEditor('training', 'new')}>
                     <Icon name="plus" size={16} /> New training plan
                   </button>
                 )}
                 <button
                   className="btn btn-ghost btn-small"
                   onClick={() => chooseCoachPlanFile('training')}
-                  disabled={currentPlan === undefined}
+                  disabled={currentPlan === undefined || workouts === undefined}
                 >
                   Import from Coach
                 </button>
@@ -193,20 +284,20 @@ export default function HistoryPage() {
                 <button
                   className="btn btn-ghost btn-small"
                   onClick={() => openPlanEditor('nutrition', hasNutritionPlan ? 'edit' : 'create')}
-                  disabled={currentPlan === undefined}
+                  disabled={currentPlan === undefined || workouts === undefined}
                 >
                   <Icon name={hasNutritionPlan ? 'edit' : 'plus'} size={16} />
                   {hasNutritionPlan ? 'Edit nutrition plan' : 'Set up nutrition plan'}
                 </button>
                 {hasNutritionPlan && (
-                  <button className="btn btn-ghost btn-small" onClick={() => openPlanEditor('nutrition', 'new')}>
+                  <button className="btn btn-ghost btn-small" disabled={workouts === undefined} onClick={() => openPlanEditor('nutrition', 'new')}>
                     <Icon name="plus" size={16} /> New nutrition plan
                   </button>
                 )}
                 <button
                   className="btn btn-ghost btn-small"
                   onClick={() => chooseCoachPlanFile('nutrition')}
-                  disabled={currentPlan === undefined}
+                  disabled={currentPlan === undefined || workouts === undefined}
                 >
                   Import from Coach
                 </button>
@@ -278,10 +369,25 @@ export default function HistoryPage() {
           onSave={savePlan}
         />
       )}
+      {editingWorkout && (
+        <Sheet open title="Edit workout" onClose={() => setEditingWorkout(null)} tall>
+          <WorkoutInPlanEditor
+            workout={editingWorkout}
+            suggestedExercises={suggestedExercises}
+            onChange={setEditingWorkout}
+            onBack={() => setEditingWorkout(null)}
+            onSave={async () => {
+              await saveWorkoutToLibrary(editingWorkout, suggestedExercises);
+              setEditingWorkout(null);
+            }}
+          />
+        </Sheet>
+      )}
       {coachPreview && (
         <Sheet
           open
           title={`Review ${coachPreview.section} plan`}
+          tall={coachPreview.section === 'nutrition'}
           onClose={() => {
             if (!importingCoachPlan) setCoachPreview(null);
           }}
@@ -295,7 +401,7 @@ export default function HistoryPage() {
               </p>
             ) : (
               <p className="muted small">
-                {coachPreview.mealCount} meals per day · {coachPreview.mealOptionCount} meal options
+                {coachPreview.mealCount} meals per day · {coachPreview.plan.mealSlots.reduce((count, meal) => count + meal.options.length, 0)} meal options
               </p>
             )}
             {coachPreview.createdExerciseNames.length > 0 && (
@@ -314,6 +420,17 @@ export default function HistoryPage() {
                 </ul>
               </div>
             )}
+            {coachPreview.section === 'nutrition' && (
+              <>
+                <CoachNutritionReview
+                  plan={coachPreview.plan}
+                  onChange={(plan) => setCoachPreview((current) => current ? { ...current, plan } : current)}
+                />
+                {!reviewComplete(coachPreview.plan) && (
+                  <p className="error small" role="status">Match every ingredient and enter its weight in grams before importing.</p>
+                )}
+              </>
+            )}
             <p className="muted small">
               This replaces only the {coachPreview.section} plan. Your other plan and workout history will be kept.
             </p>
@@ -324,7 +441,7 @@ export default function HistoryPage() {
               <button className="btn btn-ghost" onClick={() => setCoachPreview(null)} disabled={importingCoachPlan}>
                 Cancel
               </button>
-              <button className="btn btn-accent" onClick={() => void confirmCoachPlanImport()} disabled={importingCoachPlan}>
+              <button className="btn btn-accent" onClick={() => void confirmCoachPlanImport()} disabled={importingCoachPlan || (coachPreview.section === 'nutrition' && !reviewComplete(coachPreview.plan))}>
                 {importingCoachPlan ? 'Importing…' : `Import ${coachPreview.section} plan`}
               </button>
             </div>
@@ -379,8 +496,10 @@ function TrainingPlanSummary({ plan }: { plan: WeeklyPlan }) {
 
 function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
   return (
-    plan.mealSlots.length > 0 ? (
+    plan.mealSlots.length > 0 || plan.nutritionGoals ? (
       <>
+        <NutritionTotals label="Planned daily estimate" result={nutritionForPlan(plan.mealSlots)} goals={plan.nutritionGoals} />
+        <p className="muted small">Uses the selected plan option for each meal, not daily choices on Today.</p>
         <p className="muted small">{plan.mealSlots.length} meals per day</p>
         <ul className="list weekly-plan-schedule">
           {plan.mealSlots.map((meal) => (
@@ -394,6 +513,31 @@ function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
     ) : (
       <p className="muted small">No meals planned yet.</p>
     )
+  );
+}
+
+function NutritionTotals({
+  result,
+  goals,
+  label = 'Meal estimate',
+}: {
+  result: ReturnType<typeof nutritionForPlan>;
+  goals?: NutritionValues;
+  label?: string;
+}) {
+  const format = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return (
+    <div className="nutrition-totals">
+      <strong>{label}{result.incomplete ? ' (incomplete)' : ''}</strong>
+      <div>
+        {NUTRIENTS.map(({ key, label: nutrient, unit }) => (
+          <span key={key}>
+            {nutrient}: {format(result.values[key])}{goals?.[key] !== undefined ? ` / ${format(goals[key])}` : ''} {unit}
+          </span>
+        ))}
+      </div>
+      {result.incomplete && <p className="muted small">Incomplete: missing options or ingredients without complete per-100 g values and a numeric amount in grams are excluded.</p>}
+    </div>
   );
 }
 
@@ -413,42 +557,6 @@ function WeeklyPlanEditor({
   const [draft, setDraft] = useState(() => structuredClone(initialPlan));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [editingWorkoutId, setEditingWorkoutId] = useState<string | null>(null);
-
-  function addWorkout() {
-    const workout: WorkoutTemplate = {
-      id: uid(),
-      name: 'New workout',
-      exerciseIds: [],
-      setLayouts: {},
-    };
-    setDraft((current) => ({ ...current, workouts: [...current.workouts, workout] }));
-    setEditingWorkoutId(workout.id);
-  }
-
-  function updateWorkout(updated: WorkoutTemplate) {
-    setDraft((current) => ({
-      ...current,
-      workouts: current.workouts.map((workout) => workout.id === updated.id ? updated : workout),
-    }));
-  }
-
-  function deleteWorkout(workoutId: string) {
-    const workout = draft.workouts.find((item) => item.id === workoutId);
-    if (!workout || !confirm(`Delete “${workout.name}” from this plan? Scheduled days using it will be cleared.`)) return;
-    setDraft((current) => {
-      const gymDays = { ...current.gymDays };
-      for (const [day, assignedId] of Object.entries(gymDays)) {
-        if (assignedId === workoutId) delete gymDays[day as Weekday];
-      }
-      return {
-        ...current,
-        workouts: current.workouts.filter((item) => item.id !== workoutId),
-        gymDays,
-      };
-    });
-    if (editingWorkoutId === workoutId) setEditingWorkoutId(null);
-  }
   function updateGymDay(day: Weekday, workoutId: string) {
     setDraft((current) => {
       const gymDays = { ...current.gymDays };
@@ -477,10 +585,6 @@ function WeeklyPlanEditor({
   }
 
   async function submit() {
-    if (section === 'training' && draft.workouts.some((workout) => !workout.name.trim() || workout.exerciseIds.length === 0)) {
-      setError('Each workout needs a name and at least one exercise. Edit or delete empty workouts.');
-      return;
-    }
     setSaving(true);
     setError('');
     try {
@@ -495,23 +599,11 @@ function WeeklyPlanEditor({
   return (
     <Sheet
       open
-      title={editingWorkoutId ? 'Edit workout' : `${mode === 'edit' ? 'Edit' : mode === 'new' ? 'New' : 'Set up'} ${section} plan`}
+      title={`${mode === 'edit' ? 'Edit' : mode === 'new' ? 'New' : 'Set up'} ${section} plan`}
       onClose={onClose}
       tall
     >
       <div className="weekly-plan-editor">
-        {editingWorkoutId ? (
-          (() => {
-            const workout = draft.workouts.find((item) => item.id === editingWorkoutId);
-            return workout ? (
-              <WorkoutInPlanEditor
-                workout={workout}
-                onChange={updateWorkout}
-                onBack={() => setEditingWorkoutId(null)}
-              />
-            ) : null;
-          })()
-        ) : (
           <>
             <label className="weekly-plan-name">
               Plan name
@@ -529,37 +621,7 @@ function WeeklyPlanEditor({
             {section === 'training' ? (
               <section className="card weekly-plan-editor-section">
                 <h3>Training plan</h3>
-                <p className="muted small">Create workouts here, then assign them to gym days. Only scheduled activities appear on Today.</p>
-                <section className="weekly-plan-workouts">
-                  <div className="weekly-plan-workouts-heading">
-                    <h3>Workouts in this plan</h3>
-                    <button className="btn btn-ghost btn-small" onClick={addWorkout}>
-                      <Icon name="plus" size={16} /> Create workout
-                    </button>
-                  </div>
-                  {draft.workouts.length ? (
-                    <ul className="list weekly-plan-workout-list">
-                      {draft.workouts.map((workout) => (
-                        <li className="card weekly-plan-workout" key={workout.id}>
-                          <div>
-                            <strong>{workout.name}</strong>
-                            <p className="muted small">{workout.exerciseIds.length} exercises</p>
-                          </div>
-                          <div className="chips">
-                            <button className="icon-btn" onClick={() => setEditingWorkoutId(workout.id)} aria-label={`Edit ${workout.name}`}>
-                              <Icon name="edit" size={16} />
-                            </button>
-                            <button className="icon-btn danger" onClick={() => deleteWorkout(workout.id)} aria-label={`Delete ${workout.name}`}>
-                              <Icon name="trash" size={16} />
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="muted small">No workouts in this plan yet.</p>
-                  )}
-                </section>
+                <p className="muted small">Assign workouts from My Workouts to gym days. Only scheduled activities appear on Today.</p>
                 <div className="weekly-plan-editor-days">
                   {WEEKDAYS.map((day) => {
                     const cardio = draft.cardioDays[day.id];
@@ -604,14 +666,15 @@ function WeeklyPlanEditor({
             ) : (
               <NutritionPlanEditor
                 mealSlots={draft.mealSlots}
+                goals={draft.nutritionGoals}
                 onChange={(mealSlots) => setDraft((current) => ({ ...current, mealSlots }))}
+                onGoalsChange={(nutritionGoals) => setDraft((current) => ({ ...current, nutritionGoals }))}
               />
             )}
             <button className="btn btn-accent btn-block" onClick={() => void submit()} disabled={saving}>
               {saving ? 'Saving…' : `Save ${section} plan`}
             </button>
           </>
-        )}
         {error && <p className="error small" role="alert">{error}</p>}
       </div>
     </Sheet>
@@ -620,10 +683,14 @@ function WeeklyPlanEditor({
 
 function NutritionPlanEditor({
   mealSlots,
+  goals,
   onChange,
+  onGoalsChange,
 }: {
   mealSlots: MealPlanSlot[];
+  goals?: NutritionValues;
   onChange: (mealSlots: MealPlanSlot[]) => void;
+  onGoalsChange: (goals: NutritionValues | undefined) => void;
 }) {
   function changeMealCount(value: number) {
     const count = Math.max(0, Math.min(MAX_MEALS_PER_DAY, Math.trunc(value) || 0));
@@ -661,6 +728,30 @@ function NutritionPlanEditor({
     <section className="card weekly-plan-editor-section weekly-plan-nutrition">
       <h3>Nutrition plan</h3>
       <p className="muted small">Set meal slots and add alternatives. Choose what you eat each day on Today.</p>
+      <strong>Daily goals (optional)</strong>
+      <div className="nutrition-values">
+        {NUTRIENTS.map(({ key, label, unit }) => (
+          <label key={key}>
+            {label} ({unit})
+            <input
+              type="number" min="0" step="any"
+              value={goals?.[key] ?? ''}
+              onChange={(event) => {
+                const next = { ...goals, [key]: event.target.value === '' ? undefined : event.target.valueAsNumber };
+                onGoalsChange(Object.values(next).some((value) => value !== undefined) ? next : undefined);
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      <NutritionTotals label="Planned daily estimate" result={nutritionForPlan(mealSlots)} goals={goals} />
+      <p className="muted small">
+        Estimates use the selected option for each meal, not daily choices on Today. Values may differ by brand and preparation.
+        Weigh foods as described. For your own products, enter values from the label.
+      </p>
+      <p className="muted small">
+        Basic food values adapted from <a href="https://www.livsmedelsverket.se/om-oss/psidata/livsmedelsdatabasen" target="_blank" rel="noreferrer">Swedish Food Agency food composition database</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> (accessed 26 Dec 2026).
+      </p>
       <label className="weekly-plan-name">
         Meals per day
         <input
@@ -682,6 +773,17 @@ function NutritionPlanEditor({
               onChange={(event) => updateMeal(meal.id, { name: event.target.value })}
             />
           </label>
+          {meal.options.length > 1 && (
+            <label>
+              Option counted in plan totals
+              <select
+                value={meal.plannedOptionId ?? meal.options[0].id}
+                onChange={(event) => updateMeal(meal.id, { plannedOptionId: event.target.value })}
+              >
+                {meal.options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>
+          )}
           {meal.options.map((option) => (
             <section className="card weekly-plan-meal-option" key={option.id}>
               <div className="weekly-plan-meal-option-heading">
@@ -696,11 +798,15 @@ function NutritionPlanEditor({
                 <button
                   className="icon-btn danger"
                   aria-label={`Remove ${option.name}`}
-                  onClick={() => updateMeal(meal.id, { options: meal.options.filter((item) => item.id !== option.id) })}
+                  onClick={() => updateMeal(meal.id, {
+                    options: meal.options.filter((item) => item.id !== option.id),
+                    ...(meal.plannedOptionId === option.id ? { plannedOptionId: undefined } : {}),
+                  })}
                 >
                   <Icon name="trash" size={16} />
                 </button>
               </div>
+              <NutritionTotals result={nutritionForMeal(option)} />
               <div className="weekly-plan-ingredients">
                 <strong>Ingredients</strong>
                 {option.ingredients.map((ingredient, ingredientIndex) => (
@@ -710,7 +816,7 @@ function NutritionPlanEditor({
                       <input
                         value={ingredient.name}
                         maxLength={100}
-                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { name: event.target.value })}
+                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { name: event.target.value, nutrition: undefined, nutritionSource: undefined })}
                       />
                     </label>
                     <label>
@@ -740,6 +846,29 @@ function NutritionPlanEditor({
                     >
                       <Icon name="trash" size={16} />
                     </button>
+                    <details className="nutrition-ingredient-values">
+                      <summary>Nutrition per 100 g</summary>
+                      {ingredient.nutritionSource && <p className="muted small">Estimated using {ingredient.nutritionSource.name}.</p>}
+                      <p className="muted small">All four values are needed for estimates. Changing the ingredient name clears them.</p>
+                      <div className="nutrition-values">
+                        {NUTRIENTS.map(({ key, label, unit }) => (
+                          <label key={key}>
+                            {label} ({unit})
+                            <input
+                              type="number" min="0" step="any"
+                              value={ingredient.nutrition?.[key] ?? ''}
+                              onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, {
+                                nutritionSource: undefined,
+                                nutrition: {
+                                  ...ingredient.nutrition,
+                                  [key]: event.target.value === '' ? undefined : event.target.valueAsNumber,
+                                },
+                              })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </details>
                   </div>
                 ))}
                 <button
@@ -751,6 +880,20 @@ function NutritionPlanEditor({
                 >
                   <Icon name="plus" size={14} /> Add ingredient
                 </button>
+                <label>
+                  Add basic food
+                  <select
+                    value=""
+                    disabled={option.ingredients.length >= MAX_MEAL_INGREDIENTS}
+                    onChange={(event) => {
+                      const food = BASIC_FOODS.find((item) => item.id === Number(event.target.value));
+                      if (food) updateOption(meal.id, option.id, { ingredients: [...option.ingredients, foodIngredient(food)] });
+                    }}
+                  >
+                    <option value="">Choose a food</option>
+                    {BASIC_FOODS.map((food) => <option key={food.id} value={food.id}>{food.name}</option>)}
+                  </select>
+                </label>
               </div>
               <label>
                 Preparation or recipe
@@ -772,6 +915,20 @@ function NutritionPlanEditor({
           >
             <Icon name="plus" size={14} /> Add meal option
           </button>
+          <label>
+            Add meal suggestion
+            <select
+              value=""
+              disabled={meal.options.length >= MAX_MEAL_OPTIONS}
+              onChange={(event) => {
+                const suggestion = MEAL_SUGGESTIONS.find((item) => item.name === event.target.value);
+                if (suggestion) updateMeal(meal.id, { options: [...meal.options, suggestedMeal(suggestion)] });
+              }}
+            >
+              <option value="">Choose a suggestion</option>
+              {MEAL_SUGGESTIONS.map((suggestion) => <option key={suggestion.name} value={suggestion.name}>{suggestion.name}</option>)}
+            </select>
+          </label>
         </section>
       ))}
     </section>
@@ -780,19 +937,25 @@ function NutritionPlanEditor({
 
 function WorkoutInPlanEditor({
   workout,
+  suggestedExercises,
   onChange,
   onBack,
+  onSave,
 }: {
   workout: WorkoutTemplate;
+  suggestedExercises: Exercise[];
   onChange: (workout: WorkoutTemplate) => void;
   onBack: () => void;
+  onSave: () => Promise<void>;
 }) {
   const [pickingExercise, setPickingExercise] = useState(false);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const exercises = useLiveQuery(() => db.exercises.bulkGet(workout.exerciseIds), [workout.exerciseIds.join('|')]) ?? [];
-  const exerciseById = new Map(
-    exercises.filter((exercise): exercise is Exercise => exercise !== undefined).map((exercise) => [exercise.id, exercise]),
-  );
+  const exerciseById = new Map([
+    ...suggestedExercises.map((exercise) => [exercise.id, exercise] as const),
+    ...exercises.filter((exercise): exercise is Exercise => exercise !== undefined).map((exercise) => [exercise.id, exercise] as const),
+  ]);
 
   function changeSetLayout(exerciseId: string, count: number, warmupCount: number) {
     const safeCount = Math.max(1, Math.min(20, Math.trunc(count) || 1));
@@ -873,7 +1036,7 @@ function WorkoutInPlanEditor({
     });
   }
 
-  function saveWorkout() {
+  async function saveWorkout() {
     if (!workout.name.trim()) {
       setError('Enter a name for this workout.');
       return;
@@ -883,7 +1046,14 @@ function WorkoutInPlanEditor({
       return;
     }
     setError('');
-    onBack();
+    setSaving(true);
+    try {
+      await onSave();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSaving(false);
+    }
   }
 
   function moveExercise(index: number, offset: -1 | 1) {
@@ -900,7 +1070,7 @@ function WorkoutInPlanEditor({
 
   return (
     <div className="weekly-workout-editor">
-      <button className="btn btn-ghost btn-small" onClick={onBack}>Back to plan</button>
+      <button className="btn btn-ghost btn-small" onClick={onBack} disabled={saving}>Back to My Workouts</button>
       <label className="weekly-plan-name">
         Workout name
         <input
@@ -913,6 +1083,9 @@ function WorkoutInPlanEditor({
         />
       </label>
       <p className="muted small">Link neighboring exercises as supersets. Drop stages are recorded as separate sets.</p>
+      {suggestedExercises.some((exercise) => workout.exerciseIds.includes(exercise.id)) && (
+        <p className="muted small">Missing exercises will be added to your exercise list when you save this workout.</p>
+      )}
       <div className="weekly-workout-exercises">
         {workout.exerciseIds.map((id, index) => {
           const exercise = exerciseById.get(id);
@@ -1043,8 +1216,8 @@ function WorkoutInPlanEditor({
       </button>
       {workout.exerciseIds.length === 0 && <p className="muted small">Add at least one exercise to this workout.</p>}
       {error && <p className="error small" role="alert">{error}</p>}
-      <button className="btn btn-accent btn-block" onClick={saveWorkout}>
-        Save Workout
+      <button className="btn btn-accent btn-block" onClick={() => void saveWorkout()} disabled={saving}>
+        {saving ? 'Saving…' : 'Save Workout'}
       </button>
       <ExercisePicker
         open={pickingExercise}
