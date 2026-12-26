@@ -11,6 +11,7 @@ import {
   localDayKey,
   saveDailyChecklistTemplate,
   saveDailyChecklistTasks,
+  setDailyTaskCompletion,
   updateDailyChecklistEntry,
   type DailyChecklistEntry,
   type DailyChecklistTask,
@@ -91,13 +92,8 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
     });
   }
 
-  function toggleTask(id: string, checked: boolean) {
-    updateEntry((current) => ({
-      ...current,
-      completedIds: checked
-        ? [...new Set([...current.completedIds, id])]
-        : current.completedIds.filter((completedId) => completedId !== id),
-    }));
+  function toggleTask(task: DailyChecklistTask, checked: boolean) {
+    updateEntry((current) => setDailyTaskCompletion(current, task, checked));
   }
 
   function chooseMeal(mealId: string, optionId: string) {
@@ -131,7 +127,7 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
           <input
             type="checkbox"
             checked={checked}
-            onChange={(event) => toggleTask(task.id, event.target.checked)}
+            onChange={(event) => toggleTask(task, event.target.checked)}
             aria-label={`${checked ? 'Unmark' : 'Mark'} ${task.label}`}
           />
         </label>
@@ -168,16 +164,19 @@ export function DailyChecklist({ workoutActive = false, compact = false }: { wor
             <p className="muted small">Planned: {cardioPlan.minutes} min</p>
           )}
           {task.type === 'steps' && (
-            <div className="daily-task-input">
-              <NumInput
-                value={entry.steps}
-                onCommit={(value) => updateEntry((current) => ({ ...current, steps: value }))}
-                placeholder="Enter steps"
-                decimals={false}
-                ariaLabel="Step count"
-              />
-              <span>/ {(task.target ?? 10_000).toLocaleString('en-US')} steps</span>
-            </div>
+            <>
+              <div className="daily-task-input">
+                <NumInput
+                  value={entry.steps}
+                  onCommit={(value) => updateEntry((current) => ({ ...current, steps: value }))}
+                  placeholder="Enter steps"
+                  decimals={false}
+                  ariaLabel="Step count"
+                />
+                <span>/ {(task.target ?? 10_000).toLocaleString('en-US')} steps</span>
+              </div>
+              <p className="muted small">If left blank, completing this task uses the step goal in Stats.</p>
+            </>
           )}
           {task.type === 'other' && (
             <input

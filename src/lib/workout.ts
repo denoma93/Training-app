@@ -3,7 +3,8 @@ import { exerciseHistory } from './stats';
 import { cleanVariant, pickHistory, variantOf, type Variant } from './variations';
 import { defaultIncrement } from './progression';
 import { workoutDurationMs } from './workoutTiming';
-import { moveSupersetBlock } from './supersets';
+import { moveSupersetBlock, toggleSupersetPair } from './supersets';
+import { MAX_DROP_STAGES } from './dropSets';
 
 export async function getActiveWorkout() {
   const all = await db.workouts.orderBy('startedAt').reverse().limit(20).toArray();
@@ -60,16 +61,18 @@ export async function startWorkoutFromTemplate(template: WorkoutTemplate): Promi
     if (!layout?.length) continue;
 
     const dropLayout = template.dropLayouts?.[exerciseId] ?? [];
+    const targets = template.repTargets?.[exerciseId] ?? [];
     const setSpecs = layout.flatMap((warmup, setIndex) => {
       const drops = warmup ? 0 : dropLayout[setIndex] ?? 0;
       const groupId = drops ? uid() : undefined;
       return [
-        { warmup, dropGroupId: groupId, dropGroupOrder: groupId ? setIndex : undefined },
+        { warmup, dropGroupId: groupId, dropGroupOrder: groupId ? setIndex : undefined, repTarget: targets[setIndex]?.[0] ?? undefined },
         ...Array.from({ length: drops }, (_, dropIndex) => ({
           warmup: false,
           dropGroupId: groupId,
           dropGroupOrder: setIndex,
           dropIndex: dropIndex + 1,
+          repTarget: targets[setIndex]?.[dropIndex + 1] ?? undefined,
         })),
       ];
     });
@@ -79,7 +82,10 @@ export async function startWorkoutFromTemplate(template: WorkoutTemplate): Promi
       set.dropGroupOrder === setSpecs[index].dropGroupOrder &&
       set.dropIndex === ('dropIndex' in setSpecs[index] ? setSpecs[index].dropIndex : undefined),
     );
-    if (matchesPlan) continue;
+    if (matchesPlan) {
+      await Promise.all(existing.map((set, index) => db.sets.update(set.id, { repTarget: setSpecs[index].repTarget })));
+      continue;
+    }
     await db.sets.where('[workoutId+exerciseId]').equals([workoutId, exerciseId]).delete();
     const workout = await db.workouts.get(workoutId);
     if (!workout) continue;
@@ -219,6 +225,100 @@ export async function moveExercise(workoutId: string, exerciseId: string, dir: -
   await db.workouts.update(workoutId, { exerciseIds });
 }
 
+export async function toggleWorkoutSuperset(workoutId: string, first: string, second: string) {
+  await db.transaction('rw', db.workouts, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout || workout.endedAt != null || workout.exerciseIds.indexOf(second) !== workout.exerciseIds.indexOf(first) + 1 || !workout.exerciseIds.includes(first)) {
+      throw new Error('The active workout or adjacent exercises could not be found.');
+    }
+    const pairs = toggleSupersetPair(workout.supersetPairs, first, second);
+    await db.workouts.update(workoutId, { supersetPairs: pairs.length ? pairs : undefined });
+  });
+}
+
+function normalizeSetOrder(sets: WorkoutSet[]): WorkoutSet[] {
+  const groupOrders = new Map<string, number>();
+  const groupStages = new Map<string, number>();
+  for (const set of sets) {
+    if (set.dropIndex != null && set.dropGroupId) groupStages.set(set.dropGroupId, (groupStages.get(set.dropGroupId) ?? 0) + 1);
+  }
+  let mainIndex = -1;
+  const dropIndices = new Map<string, number>();
+  return sets.map((set, order) => {
+    if (set.dropIndex == null) {
+      mainIndex++;
+      if (set.dropGroupId && groupStages.has(set.dropGroupId)) {
+        groupOrders.set(set.dropGroupId, mainIndex);
+        return { ...set, order, dropGroupOrder: mainIndex };
+      }
+      return { ...set, order, dropGroupId: undefined, dropGroupOrder: undefined };
+    }
+    if (!set.dropGroupId || !groupOrders.has(set.dropGroupId)) return { ...set, order };
+    const dropIndex = (dropIndices.get(set.dropGroupId) ?? 0) + 1;
+    dropIndices.set(set.dropGroupId, dropIndex);
+    return { ...set, order, dropGroupOrder: groupOrders.get(set.dropGroupId), dropIndex };
+  });
+}
+
+export async function addDropStage(setId: string) {
+  await db.transaction('rw', db.workouts, db.sets, async () => {
+    const main = await db.sets.get(setId);
+    if (!main || main.dropIndex != null || main.warmup) throw new Error('Choose a working set for the drop stage.');
+    const workout = await db.workouts.get(main.workoutId);
+    if (!workout || workout.endedAt != null) throw new Error('The active workout could not be found.');
+    const sets = await db.sets.where('[workoutId+exerciseId]').equals([main.workoutId, main.exerciseId]).sortBy('order');
+    const stages = sets.filter((set) => main.dropGroupId && set.dropGroupId === main.dropGroupId && set.dropIndex != null);
+    if (stages.length >= MAX_DROP_STAGES) throw new Error(`A set can have at most ${MAX_DROP_STAGES} drop stages.`);
+    const groupId = main.dropGroupId ?? uid();
+    const index = sets.findIndex((set) => set.id === main.id);
+    sets[index] = { ...main, dropGroupId: groupId };
+    sets.splice(index + stages.length + 1, 0, {
+      id: uid(), workoutId: main.workoutId, exerciseId: main.exerciseId, order: 0,
+      weight: null, reps: null, done: false, performedAt: workout.startedAt,
+      dropGroupId: groupId, dropIndex: stages.length + 1,
+    });
+    await db.sets.bulkPut(normalizeSetOrder(sets));
+  });
+}
+
+export async function deleteWorkoutSet(setId: string) {
+  await db.transaction('rw', db.sets, async () => {
+    const selected = await db.sets.get(setId);
+    if (!selected) throw new Error('The set could not be found.');
+    const sets = await db.sets.where('[workoutId+exerciseId]').equals([selected.workoutId, selected.exerciseId]).sortBy('order');
+    const removed = sets.filter((set) => set.id === setId ||
+      (selected.dropIndex == null && selected.dropGroupId && set.dropGroupId === selected.dropGroupId));
+    await db.sets.bulkDelete(removed.map((set) => set.id));
+    await db.sets.bulkPut(normalizeSetOrder(sets.filter((set) => !removed.includes(set))));
+  });
+}
+
+export function templateFromWorkout(workout: Workout, sets: WorkoutSet[], id: string, name: string): WorkoutTemplate {
+  const setLayouts: WorkoutTemplate['setLayouts'] = {};
+  const dropLayouts: NonNullable<WorkoutTemplate['dropLayouts']> = {};
+  const repTargets: NonNullable<WorkoutTemplate['repTargets']> = {};
+  for (const exerciseId of workout.exerciseIds) {
+    const ordered = sets.filter((set) => set.exerciseId === exerciseId).sort((a, b) => a.order - b.order);
+    const mains = ordered.filter((set) => set.dropIndex == null);
+    setLayouts[exerciseId] = mains.map((set) => !!set.warmup);
+    dropLayouts[exerciseId] = mains.map((set) => set.dropGroupId
+      ? ordered.filter((drop) => drop.dropGroupId === set.dropGroupId && drop.dropIndex != null).length
+      : 0);
+    repTargets[exerciseId] = mains.map((set) => [
+      set.repTarget ?? null,
+      ...(set.dropGroupId ? ordered.filter((drop) => drop.dropGroupId === set.dropGroupId && drop.dropIndex != null)
+        .map((drop) => drop.repTarget ?? null) : []),
+    ]);
+  }
+  return {
+    id, name, exerciseIds: [...workout.exerciseIds], setLayouts, dropLayouts, repTargets,
+    supersetPairs: workout.supersetPairs,
+    exerciseVariants: workout.exerciseVariants
+      ? Object.fromEntries(Object.entries(workout.exerciseVariants).map(([exerciseId, variant]) => [exerciseId, { ...variant }]))
+      : undefined,
+  };
+}
+
 export async function addSet(workoutId: string, exerciseId: string) {
   const w = await db.workouts.get(workoutId);
   if (!w) return;
@@ -241,24 +341,27 @@ export async function addSet(workoutId: string, exerciseId: string) {
  * (rounded to the exercise's increment).
  */
 export async function addWarmupSet(workoutId: string, exerciseId: string) {
-  const w = await db.workouts.get(workoutId);
-  const exercise = await db.exercises.get(exerciseId);
-  if (!w || !exercise) return;
-  const sets = await db.sets.where('[workoutId+exerciseId]').equals([workoutId, exerciseId]).sortBy('order');
-  const working = sets.find((s) => !s.warmup);
-  const unit = ((await db.settings.get('unit'))?.value as 'kg' | 'lb' | undefined) ?? 'kg';
-  const inc = exercise.increment ?? defaultIncrement(exercise.equipment, unit);
-  const weight = working?.weight ? Math.max(0, Math.round(working.weight / 2 / inc) * inc) : null;
-  await db.sets.add({
-    id: uid(),
-    workoutId,
-    exerciseId,
-    order: (sets[0]?.order ?? 0) - 1,
-    weight,
-    reps: working?.reps ?? null,
-    warmup: true,
-    done: false,
-    performedAt: w.startedAt,
+  await db.transaction('rw', [db.workouts, db.exercises, db.sets, db.settings], async () => {
+    const w = await db.workouts.get(workoutId);
+    const exercise = await db.exercises.get(exerciseId);
+    if (!w || !exercise) throw new Error('The workout or exercise could not be found.');
+    const sets = await db.sets.where('[workoutId+exerciseId]').equals([workoutId, exerciseId]).sortBy('order');
+    const working = sets.find((s) => !s.warmup);
+    const unit = ((await db.settings.get('unit'))?.value as 'kg' | 'lb' | undefined) ?? 'kg';
+    const inc = exercise.increment ?? defaultIncrement(exercise.equipment, unit);
+    const weight = working?.weight ? Math.max(0, Math.round(working.weight / 2 / inc) * inc) : null;
+    const warmup: WorkoutSet = {
+      id: uid(),
+      workoutId,
+      exerciseId,
+      order: (sets[0]?.order ?? 0) - 1,
+      weight,
+      reps: working?.reps ?? null,
+      warmup: true,
+      done: false,
+      performedAt: w.startedAt,
+    };
+    await db.sets.bulkPut(normalizeSetOrder([warmup, ...sets]));
   });
 }
 

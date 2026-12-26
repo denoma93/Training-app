@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Exercise, Workout, WorkoutSet } from '../db';
 import { startOfWeek, type Data } from '../analytics';
-import { latestReport, weeklyReport } from '../report';
+import { headSets, latestReport, weeklyReport } from '../report';
 
 const DAY = 86400000;
 // "Now" is a Wednesday; last week = the Mon–Sun before it.
@@ -48,6 +48,33 @@ function build(lastWeekSkips: boolean): Data {
 }
 
 describe('weekly report', () => {
+  it('counts a custom exercise under its explicitly selected target area', () => {
+    const custom: Exercise = {
+      id: 'custom-fly',
+      name: 'Custom Fly',
+      muscle: 'Chest',
+      targetHead: 'chest.upper',
+      videos: [],
+      createdAt: 0,
+    };
+    const data: Data = {
+      exercises: [custom],
+      workouts: [{ id: 'w1', startedAt: 1, endedAt: 2, exerciseIds: [custom.id] }],
+      sets: [{
+        id: 's1',
+        workoutId: 'w1',
+        exerciseId: custom.id,
+        order: 0,
+        weight: 20,
+        reps: 10,
+        done: true,
+        performedAt: 1,
+      }],
+    };
+
+    expect(headSets(data, 0, 3)).toEqual({ 'chest.upper': 1 });
+  });
+
   it('makes the current week available as soon as it has a completed workout', () => {
     const data = build(false);
     add(data, THIS_WEEK + DAY + 9 * 3600000, 'Arms', [['Barbell Curl', 3]]);

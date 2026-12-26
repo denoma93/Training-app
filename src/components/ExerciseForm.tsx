@@ -8,6 +8,7 @@ import { Icon } from './Icon';
 import { confirmPause } from '../lib/fx';
 import { Help } from './Help';
 import { DEFAULT_REP_MAX, DEFAULT_REP_MIN } from '../lib/progression';
+import { HEADS } from '../lib/anatomy';
 
 const EQUIPMENT = ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Bodyweight', 'Kettlebell', 'Band', 'Other'];
 
@@ -24,6 +25,7 @@ export function ExerciseForm({
 }) {
   const [name, setName] = useState('');
   const [muscle, setMuscle] = useState('Chest');
+  const [targetHead, setTargetHead] = useState('');
   const [equipment, setEquipment] = useState('');
   const [notes, setNotes] = useState('');
   const [repMin, setRepMin] = useState(String(DEFAULT_REP_MIN));
@@ -38,6 +40,7 @@ export function ExerciseForm({
     if (!open) return;
     setName(exercise?.name ?? '');
     setMuscle(exercise?.muscle ?? 'Chest');
+    setTargetHead(exercise?.targetHead ?? '');
     setEquipment(exercise?.equipment ?? '');
     setNotes(exercise?.notes ?? '');
     setRepMin(String(exercise?.repMin ?? DEFAULT_REP_MIN));
@@ -56,6 +59,7 @@ export function ExerciseForm({
     const data = {
       name: name.trim(),
       muscle,
+      targetHead: targetHead || undefined,
       equipment: equipment || undefined,
       notes: notes.trim() || undefined,
       repMin: min,
@@ -92,6 +96,15 @@ export function ExerciseForm({
           <select value={muscle} onChange={(e) => setMuscle(e.target.value)}>
             {MUSCLE_GROUPS.map((m) => (
               <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Targeted muscle / body part
+          <select value={targetHead} onChange={(e) => setTargetHead(e.target.value)}>
+            <option value="">Optional — choose a specific area</option>
+            {HEADS.map((head) => (
+              <option key={head.key} value={head.key}>{head.muscle} · {head.label}</option>
             ))}
           </select>
         </label>

@@ -59,11 +59,22 @@ describe('weekly plan', () => {
       exerciseIds: ['row', 'press'],
       setLayouts: { row: [false, false], press: [false] },
       dropLayouts: { row: [2, 0], press: [0] },
+      repTargets: { row: [[{ min: 6, max: 8 }, { min: 10, max: 12 }, null], [{ min: 8, max: 10 }]] },
       supersetPairs: [['row', 'press']],
     }];
     await saveWeeklyPlan(plan);
 
     expect((await getCurrentWeeklyPlan())?.workouts).toEqual(plan.workouts);
+  });
+
+  it('rejects invalid per-set rep targets rather than losing the workout on save', async () => {
+    const plan = createWeeklyPlan();
+    plan.workouts = [{
+      id: 'upper', name: 'Upper', exerciseIds: ['row'],
+      setLayouts: { row: [false] },
+      repTargets: { row: [[{ min: 12, max: 8 }]] },
+    }];
+    await expect(saveWeeklyPlan(plan)).rejects.toThrow(/Rep targets/);
   });
 
   it('saves meal slots with recipe alternatives, ingredients, amounts, and instructions', async () => {

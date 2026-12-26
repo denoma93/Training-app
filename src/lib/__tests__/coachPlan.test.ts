@@ -20,6 +20,7 @@ const trainingFile = {
       name: 'Upper body',
       exerciseIds: ['coach-press', 'coach-row'],
       setLayouts: { 'coach-press': [false, false, false], 'coach-row': [false, false] },
+      repTargets: { 'coach-press': [[{ min: 5, max: 7 }], [{ min: 8, max: 10 }]] },
       supersetPairs: [['coach-press', 'coach-row']],
     }],
     exercises: [
@@ -58,6 +59,7 @@ describe('coach plan files', () => {
     expect(preview.plan.cardioDays).toEqual({ friday: { minutes: 25 } });
     expect(preview.plan.workouts[0].exerciseIds[0]).toBe(bench.id);
     expect(preview.plan.workouts[0].setLayouts[bench.id]).toEqual([false, false, false]);
+    expect(preview.plan.workouts[0].repTargets?.[bench.id]).toEqual([[{ min: 5, max: 7 }], [{ min: 8, max: 10 }]]);
     expect(preview.plan.workouts[0].supersetPairs).toEqual([[bench.id, preview.plan.workouts[0].exerciseIds[1]]]);
     expect(preview.createdExerciseNames).toEqual(['Coach Cable Row']);
     expect(preview.updatedExerciseNames).toEqual(['Bench Press']);

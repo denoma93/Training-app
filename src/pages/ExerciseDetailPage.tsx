@@ -52,6 +52,7 @@ export default function ExerciseDetailPage() {
     return { dim: d, values: [...counts].sort((a, b) => b[1] - a[1]) };
   }).filter((d) => d.values.length > 1 || (d.values.length === 1 && d.values[0][1] < allFinished.length));
   const active = cleanVariant(filter);
+  const targetHeads = headsForExercise(exercise.name, exercise.targetHead);
   const filtered = Object.keys(active).length > 0;
   const finished = filtered ? allFinished.filter((h) => matchesFilter(variantOf(h.workout, exercise.id), active)) : allFinished;
   const sum = summarize(finished);
@@ -113,10 +114,10 @@ export default function ExerciseDetailPage() {
           </button>
         </div>
       </div>
-      {headsForExercise(exercise.name).length > 0 && (
+      {targetHeads.length > 0 && (
         <div className="heads">
           <span className="muted small">Targets:</span>
-          {headsForExercise(exercise.name).map((k, i) => {
+          {targetHeads.map((k, i) => {
             const h = HEAD_BY_KEY.get(k)!;
             return (
               <span key={k} className={`head ${i === 0 ? 'prio' : ''}`} title={h.tip}>
