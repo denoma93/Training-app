@@ -3,14 +3,18 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
 import {
   addExerciseToWorkout,
+  addDropStage,
   addSet,
   addWarmupSet,
+  deleteWorkoutSet,
   finishWorkout,
   replaceExerciseInWorkout,
   setWorkoutTimes,
   setWorkoutTimingEnabled,
   startWorkout,
   startWorkoutFromTemplate,
+  templateFromWorkout,
+  toggleWorkoutSuperset,
   workoutHasWeightRepChanges,
 } from '../workout';
 import { e1rm, exerciseHistory, lastSession, latestTopSets, summarize, volume } from '../stats';
@@ -99,6 +103,16 @@ describe('workouts', () => {
     expect(sets.every((set) => set.weight == null && set.reps == null && !set.done)).toBe(true);
   });
 
+  it('applies individual targets even when a plan has the default three-set layout', async () => {
+    const wid = await startWorkoutFromTemplate({
+      id: 'target-plan', name: 'Targets', exerciseIds: [bench],
+      setLayouts: { [bench]: [false, false, false] },
+      repTargets: { [bench]: [[{ min: 4, max: 6 }], [null], [{ min: 12, max: 15 }]] },
+    });
+    const sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    expect(sets.map((set) => set.repTarget)).toEqual([{ min: 4, max: 6 }, undefined, { min: 12, max: 15 }]);
+  });
+
   it('creates planned drop stages and counts each stage in workout statistics', async () => {
     const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
     const wid = await startWorkoutFromTemplate({
@@ -132,6 +146,71 @@ describe('workouts', () => {
     }, 1)[0];
     expect(stats.sets).toBe(4);
     expect(stats.volume).toBe(volume(sets));
+  });
+
+  it('edits drop stages and supersets during a workout without losing other set data', async () => {
+    const squat = (await db.exercises.where('name').equals('Back Squat').first())!.id;
+    const wid = await startWorkout();
+    await addExerciseToWorkout(wid, bench);
+    await addExerciseToWorkout(wid, squat);
+    const original = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    await db.sets.update(original[1].id, { reps: 7, repTarget: { min: 6, max: 8 } });
+    await toggleWorkoutSuperset(wid, bench, squat);
+    expect((await db.workouts.get(wid))?.supersetPairs).toEqual([[bench, squat]]);
+    await addDropStage(original[0].id);
+    await addDropStage(original[0].id);
+    let sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    expect(sets.map((set) => set.dropIndex ?? 0)).toEqual([0, 1, 2, 0, 0]);
+    await db.sets.update(sets[2].id, { weight: 20, reps: 12 });
+    await deleteWorkoutSet(sets[1].id);
+    await addWarmupSet(wid, bench);
+    sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    expect(sets.map((set) => [set.dropGroupOrder, set.dropIndex])).toEqual([
+      [undefined, undefined], [1, undefined], [1, 1], [undefined, undefined], [undefined, undefined],
+    ]);
+    expect(sets[2]).toMatchObject({ weight: 20, reps: 12 });
+    expect(sets[3]).toMatchObject({ id: original[1].id, reps: 7, repTarget: { min: 6, max: 8 } });
+    await deleteWorkoutSet(sets[1].id);
+    expect(await db.sets.get(sets[2].id)).toBeUndefined();
+    await toggleWorkoutSuperset(wid, bench, squat);
+    expect((await db.workouts.get(wid))?.supersetPairs).toBeUndefined();
+  });
+
+  it('preserves independent set and drop-stage rep targets when saving and starting a plan', async () => {
+    const wid = await startWorkout();
+    await addExerciseToWorkout(wid, bench);
+    let sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    await db.sets.update(sets[0].id, { repTarget: { min: 5, max: 7 } });
+    await db.sets.update(sets[1].id, { repTarget: { min: 10, max: 12 } });
+    await addDropStage(sets[0].id);
+    sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    await db.sets.update(sets[1].id, { repTarget: { min: 12, max: 15 } });
+    const template = templateFromWorkout((await db.workouts.get(wid))!, await db.sets.where('workoutId').equals(wid).toArray(), 'plan', 'Plan');
+    expect(template.repTargets?.[bench]).toEqual([
+      [{ min: 5, max: 7 }, { min: 12, max: 15 }],
+      [{ min: 10, max: 12 }],
+      [null],
+    ]);
+    await finishWorkout(wid);
+    const next = await startWorkoutFromTemplate(template);
+    const plannedSets = await db.sets.where('[workoutId+exerciseId]').equals([next, bench]).sortBy('order');
+    expect(plannedSets.map((set) => set.repTarget)).toEqual([
+      { min: 5, max: 7 }, { min: 12, max: 15 }, { min: 10, max: 12 }, undefined,
+    ]);
+    expect(plannedSets.every((set) => set.reps == null)).toBe(true);
+  });
+
+  it('can edit a finished workout when only a drop stage was logged', async () => {
+    const wid = await startWorkout();
+    await addExerciseToWorkout(wid, bench);
+    const [main] = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    await addDropStage(main.id);
+    const sets = await db.sets.where('[workoutId+exerciseId]').equals([wid, bench]).sortBy('order');
+    await db.sets.update(sets[1].id, { reps: 12, weight: 20, done: true });
+    await db.sets.update(sets[2].id, { reps: 8, weight: 30, done: true });
+    await finishWorkout(wid);
+    await deleteWorkoutSet(sets[2].id);
+    expect(await db.sets.get(sets[1].id)).toMatchObject({ reps: 12, weight: 20, dropIndex: 1 });
   });
 
   it('replaces an exercise in the active workout and keeps its logged sets on the replacement', async () => {

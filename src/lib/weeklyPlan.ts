@@ -254,6 +254,9 @@ export async function saveWeeklyPlan(plan: WeeklyPlan, exercisesToSave: Exercise
         ),
       )
     ) throw new Error(`Drop-set layouts in "${workout.name}" are invalid.`);
+    if (workout.repTargets && normalizeWorkoutTemplates([workout]).length !== 1) {
+      throw new Error(`Rep targets in "${workout.name}" are invalid.`);
+    }
     if (workout.supersetPairs && !validSupersetPairs(workout.exerciseIds, workout.supersetPairs)) {
       throw new Error(`Superset groups in "${workout.name}" must use adjacent exercises.`);
     }

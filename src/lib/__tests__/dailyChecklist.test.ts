@@ -14,6 +14,8 @@ import {
   markDailyGymComplete,
   saveDailyChecklistTemplate,
   saveDailyChecklistTasks,
+  setDailyTaskCompletion,
+  stepsForStats,
   updateDailyChecklistEntry,
   weeklyMorningWeightAverages,
 } from '../dailyChecklist';
@@ -55,6 +57,31 @@ describe('daily checklist', () => {
       { date: '2026-12-17', morningWeight: 70.5, steps: 8_000 },
       { date: '2026-12-18', morningWeight: 70, steps: 10_000 },
     ]);
+  });
+
+  it('uses the goal captured when a blank steps task is completed, until it is unchecked', async () => {
+    const task = { id: 'steps', label: 'Steps', type: 'steps' as const, enabled: true, target: 8_000 };
+    const date = '2026-12-17';
+    await updateDailyChecklistEntry(date, (entry) => setDailyTaskCompletion(entry, task, true));
+
+    const [saved] = await getDailyChecklistEntriesBetween(date, date);
+    expect(saved.steps).toBeNull();
+    expect(stepsForStats(saved)).toBe(8_000);
+    expect(stepsForStats({ ...saved, steps: 9_500 })).toBe(9_500);
+    expect(stepsForStats({ ...saved, steps: 0 })).toBe(0);
+
+    await updateDailyChecklistEntry(date, (entry) => setDailyTaskCompletion(entry, { ...task, target: 12_000 }, false));
+    expect(stepsForStats(await getDailyChecklistEntry(date))).toBeNull();
+    await updateDailyChecklistEntry(date, (entry) => setDailyTaskCompletion(entry, { ...task, target: 12_000 }, true));
+    expect(stepsForStats(await getDailyChecklistEntry(date))).toBe(12_000);
+  });
+
+  it('does not count an unchecked or unrelated task as steps', () => {
+    const entry = emptyDailyChecklistEntry('2026-12-17');
+    const other = { id: 'other', label: 'Other', type: 'check' as const, enabled: true };
+    expect(stepsForStats(entry)).toBeNull();
+    expect(stepsForStats(setDailyTaskCompletion(entry, other, true))).toBeNull();
+    expect(stepsForStats({ ...entry, completedStepGoals: { steps: 10_000 } })).toBeNull();
   });
 
   it('stores meal choices separately for each date', async () => {

@@ -22,6 +22,7 @@ import {
   getDailyChecklistEntriesBetween,
   localDayKey,
   recentLocalDayKeys,
+  stepsForStats,
   weeklyMorningWeightAverages,
 } from '../lib/dailyChecklist';
 
@@ -74,7 +75,10 @@ export default function StatsPage() {
   const selectedExercise = sortedExercises.find((exercise) => exercise.id === progressExerciseId) ?? sortedExercises[0];
   const progressionPoints = selectedExercise ? exerciseProgression(data, selectedExercise.id, progressMetric) : [];
   const weights = (dailyEntries ?? []).flatMap((entry) => entry.morningWeight == null ? [] : [entry.morningWeight]);
-  const steps = (dailyEntries ?? []).flatMap((entry) => entry.steps == null ? [] : [entry.steps]);
+  const steps = (dailyEntries ?? []).flatMap((entry) => {
+    const value = stepsForStats(entry);
+    return value == null ? [] : [value];
+  });
   const averageWeight = average(weights);
   const averageSteps = average(steps);
   const weeklyWeights = weeklyMorningWeightAverages(allDailyEntries ?? []);

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Exercise, type Workout, type WorkoutSet } from '../lib/db';
 import { exerciseHistory, type ExerciseSession } from '../lib/stats';
-import { addExerciseToWorkout, addSet, addWarmupSet, moveExercise, removeExerciseFromWorkout, replaceExerciseInWorkout, setExerciseVariant } from '../lib/workout';
+import { addDropStage, addExerciseToWorkout, addSet, addWarmupSet, deleteWorkoutSet, moveExercise, removeExerciseFromWorkout, replaceExerciseInWorkout, setExerciseVariant, toggleWorkoutSuperset } from '../lib/workout';
 import { defaultDims, pickHistory, variantKey, variantLabel, variantOf } from '../lib/variations';
 import { VariantPicker, VariationToggles } from './VariantPicker';
 import { fmtNum, relativeDays } from '../lib/format';
@@ -26,8 +26,10 @@ import { haptic } from '../lib/fx';
 import { Help } from './Help';
 import { Collapse } from './Collapse';
 import { Clips } from './Clips';
-import { supersetBlocks, supersetLabel } from '../lib/supersets';
+import { isSupersetPair, supersetBlocks, supersetLabel } from '../lib/supersets';
 import { exerciseTransitionRestSeconds } from '../lib/workoutTiming';
+import { RepTargetEditor } from './RepTargetEditor';
+import { MAX_DROP_STAGES } from '../lib/dropSets';
 
 type Unit = 'kg' | 'lb';
 
@@ -82,13 +84,15 @@ export function WorkoutEditor({ workout, active }: { workout: Workout; active: b
         const ex = exercises?.[i];
         if (!ex) return null;
         const blockIndex = exerciseBlocks.findIndex((block) => block.includes(id));
+        const nextId = workout.exerciseIds[i + 1];
+        const linked = nextId ? isSupersetPair(workout.supersetPairs, id, nextId) : false;
         const handleReplace = () => {
           setPickerError('');
           setReplacement({ exerciseId: id, muscle: ex.muscle });
         };
         return (
+          <Fragment key={id}>
           <ExerciseBlock
-            key={id}
             workout={workout}
             exercise={ex}
             sets={(sets ?? []).filter((s) => s.exerciseId === id).sort((a, b) => a.order - b.order)}
@@ -99,7 +103,21 @@ export function WorkoutEditor({ workout, active }: { workout: Workout; active: b
             isFirst={blockIndex === 0}
             isLast={blockIndex === exerciseBlocks.length - 1}
             supersetLabel={supersetLabel(workout.exerciseIds, workout.supersetPairs, id)}
+            active={active}
           />
+          {active && nextId && (
+            <button
+              className={`btn btn-ghost btn-small superset-link ${linked ? 'is-linked' : ''}`}
+              onClick={() => {
+                void toggleWorkoutSuperset(workout.id, id, nextId)
+                  .then(() => setPickerError(''))
+                  .catch((error: unknown) => setPickerError(`Could not update superset: ${error instanceof Error ? error.message : String(error)}`));
+              }}
+            >
+              {linked ? 'Remove superset link' : `Link with ${exercises?.[i + 1]?.name ?? 'next exercise'} as superset`}
+            </button>
+          )}
+          </Fragment>
         );
       })}
 
@@ -160,6 +178,7 @@ function ExerciseBlock({
   isFirst,
   isLast,
   supersetLabel: exerciseSupersetLabel,
+  active,
 }: {
   workout: Workout;
   exercise: Exercise;
@@ -171,11 +190,13 @@ function ExerciseBlock({
   isFirst: boolean;
   isLast: boolean;
   supersetLabel?: string;
+  active: boolean;
 }) {
   const [menu, setMenu] = useState(false);
   const [video, setVideo] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [varSettings, setVarSettings] = useState(false);
+  const [setError, setSetError] = useState('');
   const allHistory = useLiveQuery<ExerciseSession[]>(
     async () =>
       (await exerciseHistory(exercise.id, workout.id)).filter((h) => h.workout.startedAt < workout.startedAt),
@@ -275,9 +296,6 @@ function ExerciseBlock({
           ) : (
             <div className="last-line muted">First time — no history yet</div>
           )}
-          <div className="rep-target">
-            Target: {exercise.repMin ?? DEFAULT_REP_MIN}–{exercise.repMax ?? DEFAULT_REP_MAX} reps
-          </div>
           {prevNote && <div className="last-note">{prevNote}</div>}
         </div>
         {workout.endedAt == null && (
@@ -377,10 +395,15 @@ function ExerciseBlock({
       )}
 
       <div className="warmup-bar">
-        <button className="chip" onClick={() => addWarmupSet(workout.id, exercise.id)}>
+        <button className="chip" onClick={() => {
+          void addWarmupSet(workout.id, exercise.id).then(() => setSetError('')).catch((reason: unknown) =>
+            setSetError(`Could not add warm-up: ${reason instanceof Error ? reason.message : String(reason)}`));
+        }}>
           <Icon name="plus" size={14} /> Warm-up set
         </button>
       </div>
+      <p className="muted small">Tap a set number to delete it or add drop stages. Edit each target below the set.</p>
+      {setError && <p className="error small" role="alert">{setError}</p>}
       <div className="sets">
         <div className="set-row set-head">
           <span>Set</span>
@@ -404,11 +427,17 @@ function ExerciseBlock({
             dropStage={s.dropIndex}
             pr={prs.get(s.id)}
             onDone={onSetDone}
+            fallbackTarget={{ min: exercise.repMin ?? DEFAULT_REP_MIN, max: exercise.repMax ?? DEFAULT_REP_MAX }}
+            dropCount={s.dropGroupId ? sets.filter((item) => item.dropGroupId === s.dropGroupId && item.dropIndex != null).length : 0}
+            active={active}
           />
         ))}
       </div>
       <div className="ex-foot">
-        <button className="btn btn-ghost" onClick={() => addSet(workout.id, exercise.id)}>
+        <button className="btn btn-ghost" onClick={() => {
+          void addSet(workout.id, exercise.id).then(() => setSetError('')).catch((reason: unknown) =>
+            setSetError(`Could not add set: ${reason instanceof Error ? reason.message : String(reason)}`));
+        }}>
           <Icon name="plus" size={16} /> Add set
         </button>
       </div>
@@ -431,6 +460,9 @@ function SetRow({
   dropStage,
   pr,
   onDone,
+  fallbackTarget,
+  dropCount,
+  active,
 }: {
   set: WorkoutSet;
   label: string;
@@ -438,8 +470,12 @@ function SetRow({
   dropStage?: number;
   pr?: PRKind[];
   onDone: (setId: string) => void;
+  fallbackTarget: { min: number; max: number };
+  dropCount: number;
+  active: boolean;
 }) {
   const [menu, setMenu] = useState(false);
+  const [error, setError] = useState('');
   // 'pr' when a tick turned out to be a record. Plain ticks don't animate: they happen dozens of times a
   // session, so they must feel instant. Cleared by timer so it also resets when motion is reduced.
   const [pop, setPop] = useState<'' | 'pr'>('');
@@ -461,7 +497,7 @@ function SetRow({
         <button
           className="set-num"
           onClick={() => setMenu(!menu)}
-          aria-label={dropStage != null ? `Drop set stage ${dropStage} options: effort and note` : 'Set options: warm-up, effort, note'}
+          aria-label={dropStage != null ? `Drop set stage ${dropStage} options` : `Set ${label} options`}
         >
           {label}
           {pr && <span className="pr-badge" title={pr.map((k) => PR_LABEL[k]).join(', ')}>PR</span>}
@@ -498,6 +534,14 @@ function SetRow({
         </button>
       </div>
 
+      <button
+        className="set-target"
+        aria-label={`Edit target reps for ${dropStage != null ? `drop stage ${dropStage}` : set.warmup ? 'warm-up set' : `set ${label}`}`}
+        onClick={() => setMenu(true)}
+      >
+        Target {set.repTarget?.min ?? fallbackTarget.min}–{set.repTarget?.max ?? fallbackTarget.max} reps · Edit
+      </button>
+
       <Collapse open={!!(set.rpe || set.note || pr) && !menu}>
         <div className="set-meta" onClick={() => setMenu(true)}>
           {pr && <span className="pr-text">{`PR · ${pr.map((k) => PR_LABEL[k]).join(' · ')}`}</span>}
@@ -508,6 +552,14 @@ function SetRow({
 
       <Collapse open={menu}>
         <div className="set-menu">
+          <RepTargetEditor
+            label={`Target reps · ${dropStage != null ? `drop stage ${dropStage}` : set.warmup ? 'warm-up' : `set ${label}`}`}
+            target={set.repTarget}
+            fallback={fallbackTarget}
+            onSave={async (repTarget) => {
+              if (!await update({ repTarget })) throw new Error('The set no longer exists.');
+            }}
+          />
           <div className="set-menu-row">
             <span className="muted small">
               Effort (RPE) <Help>Reps you had left: 10 = none · 9 = 1 · 8 = 2 · 7 = 3.</Help>
@@ -528,18 +580,35 @@ function SetRow({
           />
           <Clips exerciseId={set.exerciseId} setId={set.id} />
           <div className="chips">
-            {dropStage == null && (
+            {dropStage == null && dropCount === 0 && (
               <button className="chip" onClick={() => update({ warmup: !set.warmup })}>
                 {set.warmup ? 'Mark as working set' : 'Mark as warm-up'}
               </button>
             )}
-            <button className="chip danger" onClick={() => db.sets.delete(set.id)}>
+            {active && dropStage == null && !set.warmup && (
+              <button
+                className="chip"
+                disabled={dropCount >= MAX_DROP_STAGES}
+                onClick={() => {
+                  void addDropStage(set.id).then(() => setError('')).catch((reason: unknown) =>
+                    setError(`Could not add drop stage: ${reason instanceof Error ? reason.message : String(reason)}`));
+                }}
+              >
+                <Icon name="plus" size={16} /> Add drop stage
+              </button>
+            )}
+            <button className="chip danger" onClick={() => {
+              if (dropStage == null && dropCount > 0 && !confirm('Delete this set and its drop stages?')) return;
+              void deleteWorkoutSet(set.id).catch((reason: unknown) =>
+                setError(`Could not delete set: ${reason instanceof Error ? reason.message : String(reason)}`));
+            }}>
               <Icon name="trash" size={16} /> Delete set
             </button>
             <button className="chip" onClick={() => setMenu(false)}>
               Done
             </button>
           </div>
+          {error && <p className="error small" role="alert">{error}</p>}
         </div>
       </Collapse>
     </>

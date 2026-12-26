@@ -172,8 +172,9 @@ const MAP: Record<string, string[]> = {
   woodchopper: ['core.obliques'],
 };
 
-/** Heads an exercise emphasises (by name). Unknown/custom exercises return []. */
-export function headsForExercise(name: string): string[] {
+/** Heads an exercise emphasises. A manually selected target overrides name-based guesses. */
+export function headsForExercise(name: string, targetHead?: string): string[] {
+  if (targetHead && HEAD_BY_KEY.has(targetHead)) return [targetHead];
   return MAP[name.trim().toLowerCase()] ?? [];
 }
 

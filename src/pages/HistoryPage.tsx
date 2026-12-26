@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
-import { db, uid, type Exercise, type WorkoutTemplate } from '../lib/db';
+import { db, uid, type Exercise, type RepTarget, type WorkoutTemplate } from '../lib/db';
 import { useSettings } from '../lib/settings';
 import { MAX_COACH_PLAN_FILE_SIZE, parseCoachPlan, prepareCoachPlanImport, type CoachPlanImportPreview } from '../lib/coachPlan';
 import {
@@ -22,6 +22,10 @@ import {
 } from '../lib/weeklyPlan';
 import { Sheet } from '../components/Sheet';
 import { MAX_DROP_STAGES } from '../lib/dropSets';
+import { DEFAULT_REP_MAX, DEFAULT_REP_MIN } from '../lib/progression';
+import { RepTargetEditor } from '../components/RepTargetEditor';
+import { VariantPicker } from '../components/VariantPicker';
+import { cleanVariant } from '../lib/variations';
 import {
   isSupersetPair,
   moveSupersetBlock,
@@ -795,6 +799,12 @@ function WorkoutInPlanEditor({
     const safeWarmupCount = Math.max(0, Math.min(safeCount, Math.trunc(warmupCount) || 0));
     const layout = Array.from({ length: safeCount }, (_, index) => index < safeWarmupCount);
     const oldDropLayout = workout.dropLayouts?.[exerciseId] ?? [];
+    const oldLayout = workout.setLayouts[exerciseId] ?? [false, false, false];
+    const oldTargets = workout.repTargets?.[exerciseId] ?? [];
+    const oldIndexes = layout.map((warmup, index) => {
+      const position = layout.slice(0, index + 1).filter((value) => value === warmup).length - 1;
+      return oldLayout.map((value, oldIndex) => value === warmup ? oldIndex : -1).filter((oldIndex) => oldIndex >= 0)[position];
+    });
     onChange({
       ...workout,
       setLayouts: {
@@ -803,19 +813,35 @@ function WorkoutInPlanEditor({
       },
       dropLayouts: {
         ...workout.dropLayouts,
-        [exerciseId]: layout.map((warmup, index) => warmup ? 0 : oldDropLayout[index] ?? 0),
+        [exerciseId]: layout.map((warmup, index) => warmup ? 0 : oldDropLayout[oldIndexes[index]] ?? 0),
+      },
+      repTargets: {
+        ...workout.repTargets,
+        [exerciseId]: layout.map((_, index) => oldTargets[oldIndexes[index]] ?? [null]),
       },
     });
   }
 
   function changeDropLayout(exerciseId: string, setIndex: number, count: number) {
     const layout = workout.setLayouts[exerciseId] ?? [false, false, false];
-    const dropLayout = [...(workout.dropLayouts?.[exerciseId] ?? Array(layout.length).fill(0))];
+    const dropLayout = layout.map((_, index) => workout.dropLayouts?.[exerciseId]?.[index] ?? 0);
     dropLayout[setIndex] = Math.max(0, Math.min(MAX_DROP_STAGES, Math.trunc(count) || 0));
+    const targets = (workout.repTargets?.[exerciseId] ?? []).map((stages, index) =>
+      index === setIndex ? stages.slice(0, dropLayout[setIndex] + 1) : stages,
+    );
     onChange({
       ...workout,
       dropLayouts: { ...workout.dropLayouts, [exerciseId]: dropLayout },
+      repTargets: { ...workout.repTargets, [exerciseId]: targets },
     });
+  }
+
+  function changeRepTarget(exerciseId: string, setIndex: number, stageIndex: number, target?: RepTarget) {
+    const layout = workout.setLayouts[exerciseId] ?? [false, false, false];
+    const targets = layout.map((_, index) => [...(workout.repTargets?.[exerciseId]?.[index] ?? [null])]);
+    while (targets[setIndex].length <= stageIndex) targets[setIndex].push(null);
+    targets[setIndex][stageIndex] = target ?? null;
+    onChange({ ...workout, repTargets: { ...workout.repTargets, [exerciseId]: targets } });
   }
 
   function addExercise(exerciseId: string) {
@@ -832,6 +858,8 @@ function WorkoutInPlanEditor({
     setError('');
     const { [exerciseId]: _removed, ...setLayouts } = workout.setLayouts;
     const { [exerciseId]: _removedDropLayout, ...dropLayouts } = workout.dropLayouts ?? {};
+    const { [exerciseId]: _removedRepTargets, ...repTargets } = workout.repTargets ?? {};
+    const { [exerciseId]: _removedVariant, ...exerciseVariants } = workout.exerciseVariants ?? {};
     const supersetPairs = (workout.supersetPairs ?? [])
       .filter(([first, second]) => first !== exerciseId && second !== exerciseId);
     onChange({
@@ -839,6 +867,8 @@ function WorkoutInPlanEditor({
       exerciseIds: workout.exerciseIds.filter((id) => id !== exerciseId),
       setLayouts,
       dropLayouts,
+      repTargets,
+      exerciseVariants,
       supersetPairs: supersetPairs.length ? supersetPairs : undefined,
     });
   }
@@ -892,6 +922,8 @@ function WorkoutInPlanEditor({
           const layout = savedLayout?.length ? savedLayout : [false, false, false];
           const warmups = layout.filter(Boolean).length;
           const dropLayout = workout.dropLayouts?.[id] ?? [];
+          const targets = workout.repTargets?.[id] ?? [];
+          const fallback = { min: exercise?.repMin ?? DEFAULT_REP_MIN, max: exercise?.repMax ?? DEFAULT_REP_MAX };
           const label = supersetLabel(workout.exerciseIds, workout.supersetPairs, id);
           const linkedToNext = isSupersetPair(workout.supersetPairs, id, nextId);
           const blockIndex = exerciseBlocks.findIndex((block) => block.includes(id));
@@ -915,6 +947,19 @@ function WorkoutInPlanEditor({
                     </button>
                   </div>
                 </div>
+                {exercise && (
+                  <VariantPicker
+                    exercise={exercise}
+                    variant={workout.exerciseVariants?.[id] ?? {}}
+                    onChange={(variant) => {
+                      const clean = cleanVariant(variant);
+                      const exerciseVariants = { ...workout.exerciseVariants };
+                      if (Object.keys(clean).length) exerciseVariants[id] = clean;
+                      else delete exerciseVariants[id];
+                      onChange({ ...workout, exerciseVariants });
+                    }}
+                  />
+                )}
                 <div className="weekly-workout-set-fields">
                   <label>
                     Sets
@@ -959,6 +1004,27 @@ function WorkoutInPlanEditor({
                     })}
                   </div>
                 )}
+                <div className="plan-set-targets">
+                  {layout.map((warmup, setIndex) => {
+                    const number = layout.slice(0, setIndex + 1).filter((value) => value === warmup).length;
+                    const setName = warmup ? `Warm-up ${number}` : `Set ${number}`;
+                    return Array.from({ length: 1 + (warmup ? 0 : dropLayout[setIndex] ?? 0) }, (_, stageIndex) => {
+                      const target = targets[setIndex]?.[stageIndex];
+                      const name = stageIndex ? `${setName} · drop stage ${stageIndex}` : setName;
+                      return (
+                        <details key={`${setIndex}-${stageIndex}`}>
+                          <summary>{name} · target {target?.min ?? fallback.min}–{target?.max ?? fallback.max} reps</summary>
+                          <RepTargetEditor
+                            label={`Target reps · ${name}`}
+                            target={target}
+                            fallback={fallback}
+                            onSave={(value) => changeRepTarget(id, setIndex, stageIndex, value)}
+                          />
+                        </details>
+                      );
+                    });
+                  })}
+                </div>
               </section>
               {index < workout.exerciseIds.length - 1 && (
                 <button

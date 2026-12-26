@@ -19,6 +19,8 @@ export interface DailyChecklistEntry {
   mealChoices: Record<string, string>;
   morningWeight: number | null;
   steps: number | null;
+  /** Step goals captured when their tasks were completed. */
+  completedStepGoals?: Record<string, number>;
   cardioPeriod: CardioPeriod;
   cardioMachine: string;
   otherTask: string;
@@ -110,6 +112,30 @@ export function weeklyMorningWeightAverages(entries: DailyChecklistEntry[]): Wee
     .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
 }
 
+export function stepsForStats(entry: DailyChecklistEntry): number | null {
+  if (entry.steps != null) return entry.steps;
+  for (const id of entry.completedIds) {
+    const goal = entry.completedStepGoals?.[id];
+    if (goal != null) return goal;
+  }
+  return null;
+}
+
+export function setDailyTaskCompletion(
+  entry: DailyChecklistEntry,
+  task: DailyChecklistTask,
+  checked: boolean,
+): DailyChecklistEntry {
+  const completedIds = checked
+    ? [...new Set([...entry.completedIds, task.id])]
+    : entry.completedIds.filter((id) => id !== task.id);
+  if (task.type !== 'steps') return { ...entry, completedIds };
+  const completedStepGoals = { ...entry.completedStepGoals };
+  if (checked && !entry.completedIds.includes(task.id)) completedStepGoals[task.id] = task.target ?? 10_000;
+  else if (!checked) delete completedStepGoals[task.id];
+  return { ...entry, completedIds, completedStepGoals };
+}
+
 export function emptyDailyChecklistEntry(date: string): DailyChecklistEntry {
   return {
     date,
@@ -146,6 +172,11 @@ export function normalizeDailyChecklistEntry(value: unknown, date: string): Dail
       : {},
     morningWeight: finiteOrNull(value.morningWeight),
     steps: finiteOrNull(value.steps),
+    ...(isRecord(value.completedStepGoals) ? {
+      completedStepGoals: Object.fromEntries(Object.entries(value.completedStepGoals).filter(
+        (item): item is [string, number] => typeof item[1] === 'number' && Number.isFinite(item[1]) && item[1] > 0,
+      )),
+    } : {}),
     cardioPeriod: period === 'fasted' || period === 'morning' || period === 'evening' || period === 'post-workout'
       ? period
       : '',

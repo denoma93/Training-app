@@ -153,6 +153,7 @@ function parseTrainingData(value: unknown): CoachTrainingData {
     for (const id of [
       ...Object.keys(workout.setLayouts),
       ...Object.keys(workout.dropLayouts ?? {}),
+      ...Object.keys(workout.repTargets ?? {}),
       ...Object.keys(workout.exerciseVariants ?? {}),
     ]) {
       if (!workout.exerciseIds.includes(id)) {
@@ -373,6 +374,7 @@ export function prepareCoachPlanImport(
         exerciseIds,
         setLayouts: remapRecord(workout.setLayouts, idMap),
         ...(workout.dropLayouts ? { dropLayouts: remapRecord(workout.dropLayouts, idMap) } : {}),
+        ...(workout.repTargets ? { repTargets: remapRecord(workout.repTargets, idMap) } : {}),
         ...(workout.exerciseVariants ? { exerciseVariants: remapRecord(workout.exerciseVariants, idMap) } : {}),
         ...(supersetPairs ? { supersetPairs } : {}),
       };

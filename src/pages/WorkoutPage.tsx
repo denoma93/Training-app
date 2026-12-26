@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, uid, type Workout, type WorkoutTemplate } from '../lib/db';
-import { deleteWorkout, finishWorkout, setWorkoutTimingEnabled, workoutHasWeightRepChanges } from '../lib/workout';
+import { db, uid, type Workout } from '../lib/db';
+import { deleteWorkout, finishWorkout, setWorkoutTimingEnabled, templateFromWorkout, workoutHasWeightRepChanges } from '../lib/workout';
 import { defaultWorkoutName, formatDuration } from '../lib/format';
 import { WorkoutEditor } from '../components/WorkoutEditor';
 import { ReportBanner } from '../components/ReportBanner';
@@ -82,35 +82,10 @@ function ActiveWorkout({ workout }: { workout: Workout }) {
       const existing = currentPlan.workouts.find((plan) => plan.name.trim().toLowerCase() === name.toLowerCase());
       if (existing && !confirm(`Replace the workout “${existing.name}” in Current Plan?`)) return;
       const currentSets = await db.sets.where('workoutId').equals(workout.id).toArray();
-      const setsByExercise = new Map(
-        workout.exerciseIds.map((exerciseId) => [
-          exerciseId,
-          currentSets.filter((set) => set.exerciseId === exerciseId).sort((a, b) => a.order - b.order),
-        ]),
-      );
-      const template: WorkoutTemplate = {
-        id: existing?.id ?? uid(),
-        name,
-        exerciseIds: [...workout.exerciseIds],
-        setLayouts: Object.fromEntries(
-          workout.exerciseIds.map((id) => [id, (setsByExercise.get(id) ?? [])
-            .filter((set) => set.dropIndex == null)
-            .map((set) => !!set.warmup)]),
-        ),
-        dropLayouts: Object.fromEntries(
-          workout.exerciseIds.map((id) => {
-            const sets = setsByExercise.get(id) ?? [];
-            const mainSets = sets.filter((set) => set.dropIndex == null);
-            return [id, mainSets.map((set) => set.dropGroupId
-              ? sets.filter((drop) => drop.dropGroupId === set.dropGroupId && drop.dropIndex != null).length
-              : 0)];
-          }),
-        ),
-        supersetPairs: workout.supersetPairs,
-        exerciseVariants: workout.exerciseVariants
-          ? Object.fromEntries(Object.entries(workout.exerciseVariants).map(([id, variant]) => [id, { ...variant }]))
-          : undefined,
-      };
+      if (workout.exerciseIds.some((id) => !currentSets.some((set) => set.exerciseId === id && set.dropIndex == null))) {
+        throw new Error('Each exercise needs at least one set before saving it to a plan.');
+      }
+      const template = templateFromWorkout(workout, currentSets, existing?.id ?? uid(), name);
       const updated = existing
         ? currentPlan.workouts.map((plan) => (plan.id === existing.id ? template : plan))
         : [...currentPlan.workouts, template];

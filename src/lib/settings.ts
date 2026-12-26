@@ -138,6 +138,31 @@ export function normalizeWorkoutTemplates(value: unknown): WorkoutTemplate[] {
       )
     ) return false;
 
+    const repTargets = template.repTargets;
+    if (
+      repTargets !== undefined &&
+      (
+        typeof repTargets !== 'object' ||
+        repTargets === null ||
+        Array.isArray(repTargets) ||
+        !Object.entries(repTargets).every(([exerciseId, layouts]) => {
+          const plannedLayout = setLayouts[exerciseId] as boolean[] | undefined;
+          const drops = (dropLayouts as Record<string, number[]> | undefined)?.[exerciseId] ?? [];
+          return exerciseIds.includes(exerciseId) && !!plannedLayout && Array.isArray(layouts) &&
+            layouts.length <= plannedLayout.length &&
+            layouts.every((stages, index) =>
+              Array.isArray(stages) && stages.length <= 1 + (drops[index] ?? 0) &&
+              stages.every((target) =>
+                target === null ||
+                (typeof target === 'object' && target !== null &&
+                  Number.isInteger(target.min) && Number.isInteger(target.max) &&
+                  target.min >= 1 && target.max <= 100 && target.min <= target.max),
+              ),
+            );
+        })
+      )
+    ) return false;
+
     const supersetPairs = template.supersetPairs;
     if (
       supersetPairs !== undefined &&

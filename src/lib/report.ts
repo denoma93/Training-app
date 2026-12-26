@@ -88,7 +88,7 @@ export function headSets(data: Data, from: number, to: number): Record<string, n
     if (!working(s) || s.performedAt < from || s.performedAt >= to) continue;
     const ex = byId.get(s.exerciseId);
     if (!ex) continue;
-    headsForExercise(ex.name).forEach((h, i) => (out[h] = (out[h] ?? 0) + (i === 0 ? 1 : 0.5)));
+    headsForExercise(ex.name, ex.targetHead).forEach((h, i) => (out[h] = (out[h] ?? 0) + (i === 0 ? 1 : 0.5)));
   }
   return out;
 }

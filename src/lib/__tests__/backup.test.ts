@@ -71,6 +71,7 @@ describe('backups & snapshots', () => {
       exerciseIds: [bench, squat],
       setLayouts: { [bench]: [false], [squat]: [false] },
       dropLayouts: { [bench]: [2], [squat]: [0] },
+      repTargets: { [bench]: [[{ min: 5, max: 7 }, { min: 10, max: 12 }, null]] },
       supersetPairs: [[bench, squat]],
     });
 
@@ -78,6 +79,7 @@ describe('backups & snapshots', () => {
     expect(restored.workouts.find((workout) => workout.id === workoutId)?.supersetPairs).toEqual([[bench, squat]]);
     const dropSets = restored.sets.filter((set) => set.exerciseId === bench).sort((a, b) => a.order - b.order);
     expect(dropSets.map((set) => set.dropIndex)).toEqual([undefined, 1, 2]);
+    expect(dropSets.map((set) => set.repTarget)).toEqual([{ min: 5, max: 7 }, { min: 10, max: 12 }, undefined]);
     expect(dropSets.every((set) => set.dropGroupId)).toBe(true);
   });
 

@@ -13,6 +13,8 @@ export interface Exercise {
   id: string;
   name: string;
   muscle: string;
+  /** Specific muscle region an exercise targets, when manually selected. */
+  targetHead?: string;
   equipment?: string;
   notes?: string;
   videos: VideoRef[];
@@ -59,9 +61,16 @@ export interface WorkoutTemplate {
   setLayouts: Record<string, boolean[]>;
   /** Number of additional drop stages per planned set, aligned with setLayouts. */
   dropLayouts?: Record<string, number[]>;
+  /** Targets by exercise, main-set index, then stage (main set first). Null uses the exercise default. */
+  repTargets?: Record<string, (RepTarget | null)[][]>;
   /** Adjacent exercise pairs that form supersets. */
   supersetPairs?: [string, string][];
   exerciseVariants?: Record<string, Record<string, string>>;
+}
+
+export interface RepTarget {
+  min: number;
+  max: number;
 }
 
 export interface WorkoutSet {
@@ -77,6 +86,8 @@ export interface WorkoutSet {
   dropGroupId?: string;
   weight: number | null;
   reps: number | null;
+  /** An individual target; the exercise's default applies when unset. */
+  repTarget?: RepTarget;
   done: boolean;
   warmup?: boolean;
   /** Rate of perceived exertion, 6–10 */
