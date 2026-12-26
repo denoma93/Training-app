@@ -76,18 +76,22 @@ export function isValidNutrition(value: NutritionValues): boolean {
   );
 }
 
+export function isCompleteNutrition(value: NutritionValues | undefined): value is Required<NutritionValues> {
+  return !!value && isValidNutrition(value) && NUTRIENTS.every(({ key }) => value[key] !== undefined);
+}
+
 export function nutritionForMeal(meal: MealOption): { values: Required<NutritionValues>; incomplete: boolean } {
   const values = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   let incomplete = meal.ingredients.length === 0;
   for (const ingredient of meal.ingredients) {
     const text = ingredient.amount.trim().replace(',', '.');
     const grams = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
-    if (ingredient.unit.trim().toLowerCase() !== 'g' || !Number.isFinite(grams) || !ingredient.nutrition ||
-      !isValidNutrition(ingredient.nutrition) || NUTRIENTS.some(({ key }) => ingredient.nutrition?.[key] === undefined)) {
+    if (ingredient.unit.trim().toLowerCase() !== 'g' || !Number.isFinite(grams) || !isCompleteNutrition(ingredient.nutrition)) {
       incomplete = true;
       continue;
     }
-    const contributions = NUTRIENTS.map(({ key }) => (ingredient.nutrition![key]! / 100) * grams);
+    const nutrition = ingredient.nutrition;
+    const contributions = NUTRIENTS.map(({ key }) => (nutrition[key] / 100) * grams);
     if (contributions.some((amount, index) => !Number.isFinite(amount + values[NUTRIENTS[index].key]))) {
       incomplete = true;
       continue;

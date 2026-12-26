@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { uid } from '../lib/db';
 import { FOOD_BY_ID, FOOD_COMPOSITION, gramsFromIngredient, ingredientAlternatives, ingredientWithFood, mealAlternatives } from '../lib/coachNutrition';
-import { NUTRIENTS, nutritionForMeal } from '../lib/nutrition';
+import { isCompleteNutrition, NUTRIENTS, nutritionForMeal } from '../lib/nutrition';
 import { MAX_MEAL_OPTIONS, type MealIngredient, type MealOption, type WeeklyPlan } from '../lib/weeklyPlan';
 
 export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onChange: (plan: WeeklyPlan) => void }) {
   const [searches, setSearches] = useState<Record<string, string>>({});
+  const [manualEntries, setManualEntries] = useState<Record<string, boolean>>({});
   const [addedOptions, setAddedOptions] = useState<string[]>([]);
 
   function updateOption(mealId: string, optionId: string, update: (option: MealOption) => MealOption) {
@@ -37,9 +38,10 @@ export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onC
   return (
     <div className="coach-nutrition-review">
       <p className="muted small">
-        Review each matched food and its weight. Search and calculations stay on this device.
+        Review each food and its weight. Search and calculations stay on this device.
         Amounts are for the food as described, including whether it is raw or cooked. Choose a representative match;
-        branded products such as whey may differ and unrelated foods will not give a valid estimate.
+        branded products such as whey may differ and unrelated foods will not give a valid estimate. If no suitable match
+        exists, enter the product's nutrition values per 100 g manually.
       </p>
       <p className="muted small">
         Alternatives are approximate, not guaranteed to match every target. Check ingredients, allergens and suitability before adding them.
@@ -73,6 +75,8 @@ export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onC
                   const key = `${meal.id}:${option.id}:${ingredient.id}`;
                   const search = searches[key] ?? '';
                   const chosen = ingredient.nutritionSource && FOOD_BY_ID.get(ingredient.nutritionSource.id);
+                  const manual = manualEntries[key] ?? (!!ingredient.nutrition && !ingredient.nutritionSource);
+                  const completeNutrition = isCompleteNutrition(ingredient.nutrition);
                   const matches = search.trim()
                     ? FOOD_COMPOSITION.filter((food) => food.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).slice(0, 30)
                     : [];
@@ -83,30 +87,71 @@ export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onC
                     <div className="coach-nutrition-ingredient" key={ingredient.id}>
                       <strong>{ingredient.name}</strong>
                       <span className="muted small">Plan amount: {ingredient.amount} {ingredient.unit}</span>
-                      <label>
-                        Search foods
-                        <input
-                          value={search}
-                          placeholder="Search in Swedish"
-                          onChange={(event) => setSearches((current) => ({ ...current, [key]: event.target.value }))}
-                        />
-                      </label>
-                      <label>
-                        Matching food
-                        <select
-                          value={chosen?.id ?? ''}
-                          onChange={(event) => {
-                            const food = FOOD_BY_ID.get(Number(event.target.value));
-                            updateIngredient(meal.id, option.id, ingredient.id, (current) => food
-                              ? ingredientWithFood(current, food)
-                              : { ...current, nutrition: undefined, nutritionSource: undefined });
-                          }}
-                        >
-                          <option value="">{search ? 'Choose a matching food' : 'Search to choose a food'}</option>
-                          {options.map((food) => <option value={food.id} key={food.id}>{food.name}</option>)}
-                        </select>
-                      </label>
-                      {search && matches.length === 0 && <p className="muted small">No foods found. Try another Swedish search term.</p>}
+                      {manual ? (
+                        <>
+                          <strong className="small">Nutrition per 100 g</strong>
+                          <div className="nutrition-values">
+                            {NUTRIENTS.map(({ key: nutrient, label, unit }) => (
+                              <label key={nutrient}>
+                                {label} ({unit})
+                                <input
+                                  type="number" min="0" step="any"
+                                  value={ingredient.nutrition?.[nutrient] ?? ''}
+                                  onChange={(event) => {
+                                    const value = event.target.value === '' ? undefined : event.target.valueAsNumber;
+                                    updateIngredient(meal.id, option.id, ingredient.id, (current) => ({
+                                      ...current,
+                                      nutritionSource: undefined,
+                                      nutrition: { ...current.nutrition, [nutrient]: value },
+                                    }));
+                                  }}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                          <button type="button" className="btn btn-ghost btn-small" onClick={() => setManualEntries((current) => ({ ...current, [key]: false }))}>
+                            Search foods instead
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <label>
+                            Search foods
+                            <input
+                              value={search}
+                              placeholder="Search in Swedish"
+                              onChange={(event) => setSearches((current) => ({ ...current, [key]: event.target.value }))}
+                            />
+                          </label>
+                          <label>
+                            Matching food
+                            <select
+                              value={chosen?.id ?? ''}
+                              onChange={(event) => {
+                                const food = FOOD_BY_ID.get(Number(event.target.value));
+                                updateIngredient(meal.id, option.id, ingredient.id, (current) => food
+                                  ? ingredientWithFood(current, food)
+                                  : { ...current, nutrition: undefined, nutritionSource: undefined });
+                              }}
+                            >
+                              <option value="">{search ? 'Choose a matching food' : 'Search to choose a food'}</option>
+                              {options.map((food) => <option value={food.id} key={food.id}>{food.name}</option>)}
+                            </select>
+                          </label>
+                          {search && matches.length === 0 && <p className="muted small">No foods found. Try another Swedish search term.</p>}
+                          {!chosen && ingredient.nutrition && <p className="muted small">Using manually entered nutrition values.</p>}
+                          <button type="button" className="btn btn-ghost btn-small" onClick={() => {
+                            if (ingredient.nutritionSource) {
+                              updateIngredient(meal.id, option.id, ingredient.id, (current) => ({
+                                ...current, nutrition: undefined, nutritionSource: undefined,
+                              }));
+                            }
+                            setManualEntries((current) => ({ ...current, [key]: true }));
+                          }}>
+                            Enter nutrition manually
+                          </button>
+                        </>
+                      )}
                       <label>
                         Weight in grams
                         <input
@@ -120,8 +165,8 @@ export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onC
                       </label>
                       {chosen && <p className="muted small">Per 100 g: {chosen.calories} kcal · {chosen.protein} g protein · {chosen.carbs} g carbs · {chosen.fat} g fat</p>}
                       {grams === undefined && <p className="error small">Enter a numeric weight in grams; portions and volume cannot be converted reliably.</p>}
-                      {!chosen && <p className="error small">Choose the matching food before importing.</p>}
-                      {chosen && grams !== undefined && alternatives.length > 0 && (
+                      {!completeNutrition && <p className="error small">Choose a matching food or enter all four valid nutrition values before importing.</p>}
+                      {completeNutrition && grams !== undefined && alternatives.length > 0 && (
                         <label>
                           Add ingredient replacement as a new meal option
                           <select
@@ -150,7 +195,7 @@ export function CoachNutritionReview({ plan, onChange }: { plan: WeeklyPlan; onC
                           </select>
                         </label>
                       )}
-                      {chosen && grams !== undefined && alternatives.length === 0 && <p className="muted small">No close ingredient replacements found in the basic foods.</p>}
+                      {completeNutrition && grams !== undefined && alternatives.length === 0 && <p className="muted small">No close ingredient replacements found in the basic foods.</p>}
                     </div>
                   );
                 })}
