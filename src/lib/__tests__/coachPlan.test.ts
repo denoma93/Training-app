@@ -111,6 +111,86 @@ describe('coach plan files', () => {
     expect(preview.mealOptionCount).toBe(1);
   });
 
+  it('imports recipes without food matching and keeps them editable', async () => {
+    const current = createWeeklyPlan('Current');
+    current.cardioDays.friday = { minutes: 25 };
+    current.nutritionGoals = { calories: 1800 };
+    await saveWeeklyPlan(current);
+    const nutritionFile = {
+      format: COACH_PLAN_FORMAT,
+      version: COACH_PLAN_VERSION,
+      section: 'nutrition',
+      name: 'Coach recipes',
+      data: {
+        nutritionGoals: { calories: 2200, protein: 130 },
+        mealSlots: [{
+          id: 'breakfast',
+          name: 'Breakfast',
+          plannedOptionId: 'shake',
+          options: [{
+            id: 'shake',
+            name: 'Shake',
+            ingredients: [
+              { id: 'product', name: 'Unknown branded product', amount: '1,5', unit: 'scoops' },
+              {
+                id: 'milk', name: 'Milk', amount: '250', unit: 'ml',
+                nutrition: { calories: 45, protein: 3.5 },
+                nutritionSource: { id: 33, name: 'Milk composition' },
+              },
+            ],
+            instructions: 'Mix and serve.',
+          }, {
+            id: 'other', name: 'Other', ingredients: [], instructions: 'Prepare as desired.',
+          }],
+        }],
+      },
+    };
+
+    const preview = prepareCoachPlanImport(parseCoachPlan(JSON.stringify(nutritionFile)), current, []);
+    expect(preview.plan.mealSlots).toEqual(nutritionFile.data.mealSlots);
+    expect(preview.plan.nutritionGoals).toEqual(nutritionFile.data.nutritionGoals);
+    await saveWeeklyPlan(preview.plan);
+    const saved = await getCurrentWeeklyPlan();
+    expect(saved).toMatchObject({
+      cardioDays: current.cardioDays,
+      mealSlots: nutritionFile.data.mealSlots,
+      nutritionGoals: nutritionFile.data.nutritionGoals,
+    });
+
+    if (!saved) throw new Error('Imported plan was not saved.');
+    saved.mealSlots[0].options[0].ingredients[0].amount = '2';
+    saved.mealSlots[0].options[0].instructions = 'Blend and serve.';
+    await saveWeeklyPlan(saved);
+    expect((await getCurrentWeeklyPlan())?.mealSlots[0].options[0]).toMatchObject({
+      ingredients: [{ amount: '2', unit: 'scoops' }, { amount: '250', unit: 'ml' }],
+      instructions: 'Blend and serve.',
+    });
+  });
+
+  it('rejects invalid supplied nutrition data instead of silently dropping it', () => {
+    const file = {
+      format: COACH_PLAN_FORMAT,
+      version: COACH_PLAN_VERSION,
+      section: 'nutrition',
+      name: 'Meals',
+      data: {
+        mealSlots: [{
+          id: 'breakfast',
+          name: 'Breakfast',
+          options: [{
+            id: 'oats',
+            name: 'Oats',
+            ingredients: [{ id: 'oats', name: 'Oats', amount: '80', unit: 'g', nutrition: { calories: -1 } }],
+            instructions: '',
+          }],
+        }],
+      },
+    };
+    expect(() => parseCoachPlan(JSON.stringify(file))).toThrow(/Ingredient nutrition/);
+    file.data.mealSlots[0].options[0].ingredients[0].nutrition.calories = 100;
+    expect(() => parseCoachPlan(JSON.stringify({ ...file, data: { ...file.data, nutritionGoals: { protein: 'high' } } }))).toThrow(/Nutrition goals/);
+  });
+
   it('rejects unsupported versions and incomplete meal ingredients', () => {
     expect(() => parseCoachPlan(JSON.stringify({ ...trainingFile, version: 2 }))).toThrow(/version is not supported/);
 

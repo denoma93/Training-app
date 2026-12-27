@@ -267,6 +267,33 @@ export async function getArchivedWeeklyPlans(): Promise<ArchivedWeeklyPlan[]> {
   return normalizeArchived((await db.settings.get(HISTORY_KEY))?.value);
 }
 
+export async function getInactiveSeasonPlans(): Promise<{ id: string; name: string; plan: WeeklyPlan }[]> {
+  const state = normalizeSeasonState((await db.settings.get(SEASON_STATE_KEY))?.value);
+  return state.profiles.flatMap((profile) => {
+    const plan = normalizePlan(profile.weeklyPlan);
+    return profile.id !== state.activeSeasonId && plan
+      ? [{ id: profile.id, name: profile.name, plan }]
+      : [];
+  });
+}
+
+export async function archiveWeeklyPlanSnapshot(plan: WeeklyPlan): Promise<void> {
+  const history = await getArchivedWeeklyPlans();
+  const content = (item: WeeklyPlan) => JSON.stringify({
+    name: item.name,
+    workouts: item.workouts,
+    gymDays: item.gymDays,
+    cardioDays: item.cardioDays,
+    mealSlots: item.mealSlots,
+    nutritionGoals: item.nutritionGoals,
+  });
+  if (history.some((item) => content(item) === content(plan))) return;
+  await db.settings.put({
+    key: HISTORY_KEY,
+    value: [...history, { ...plan, id: uid(), archivedAt: Date.now() }],
+  });
+}
+
 function validateWorkouts(workouts: WorkoutTemplate[]) {
   const workoutIds = new Set<string>();
   for (const workout of workouts) {

@@ -1,7 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
-import { CoachNutritionReview } from '../components/CoachNutritionReview';
 import { Icon } from '../components/Icon';
 import { db, uid, type Exercise, type RepTarget, type WorkoutTemplate } from '../lib/db';
 import { MAX_COACH_PLAN_FILE_SIZE, parseCoachPlan, prepareCoachPlanImport, type CoachPlanImportPreview } from '../lib/coachPlan';
@@ -10,6 +9,7 @@ import {
   deleteWorkoutFromLibrary,
   getArchivedWeeklyPlans,
   getCurrentWeeklyPlan,
+  getInactiveSeasonPlans,
   getWorkoutLibrary,
   MAX_MEALS_PER_DAY,
   MAX_MEAL_OPTIONS,
@@ -31,7 +31,6 @@ import { VariantPicker } from '../components/VariantPicker';
 import { cleanVariant } from '../lib/variations';
 import { BASIC_FOODS, foodIngredient, MEAL_SUGGESTIONS, NUTRIENTS, nutritionForMeal, nutritionForPlan, suggestedMeal, type NutritionValues } from '../lib/nutrition';
 import { prepareWorkoutSuggestion, WORKOUT_SUGGESTIONS } from '../lib/workoutSuggestions';
-import { prepareCoachNutrition, reviewComplete } from '../lib/coachNutrition';
 import {
   isSupersetPair,
   moveSupersetBlock,
@@ -52,7 +51,7 @@ export default function HistoryPage() {
   const currentPlan = useLiveQuery(getCurrentWeeklyPlan, []);
   const workouts = useLiveQuery(getWorkoutLibrary, []);
   const archivedPlans = useLiveQuery(getArchivedWeeklyPlans, []);
-  const [selectedArchive, setSelectedArchive] = useState('');
+  const inactiveSeasonPlans = useLiveQuery(getInactiveSeasonPlans, []);
   const [showPreviousPlans, setShowPreviousPlans] = useState(false);
   const [editingPlan, setEditingPlan] = useState<EditingPlan | null>(null);
   const [editingWorkout, setEditingWorkout] = useState<WorkoutTemplate | null>(null);
@@ -64,7 +63,6 @@ export default function HistoryPage() {
   const [coachPreview, setCoachPreview] = useState<(CoachPlanImportPreview & { fileName: string }) | null>(null);
   const [coachImportStatus, setCoachImportStatus] = useState<{ section: PlanSection; message: string; error: boolean } | null>(null);
   const [importingCoachPlan, setImportingCoachPlan] = useState(false);
-  const selectedHistoricalPlan = archivedPlans?.find((plan) => plan.id === selectedArchive);
   const hasTrainingPlan = currentPlan !== undefined && currentPlan !== null &&
     (Object.keys(currentPlan.gymDays).length > 0 || Object.keys(currentPlan.cardioDays).length > 0);
   const hasNutritionPlan = !!currentPlan && (currentPlan.mealSlots.length > 0 || !!currentPlan.nutritionGoals);
@@ -129,7 +127,6 @@ export default function HistoryPage() {
       const prepared = prepareCoachPlanImport(coachPlan, basePlan, await db.exercises.toArray());
       setCoachPreview({
         ...prepared,
-        plan: prepared.section === 'nutrition' ? prepareCoachNutrition(prepared.plan) : prepared.plan,
         fileName: file.name,
       });
     } catch (reason) {
@@ -277,9 +274,9 @@ export default function HistoryPage() {
               </p>
             )}
           </section>
-          <section className="card weekly-plan-section" aria-label="Nutrition plan">
+          <section className="card weekly-plan-section" aria-label="My nutrition plan">
             <div className="weekly-plan-section-heading">
-              <h2>Nutrition plan</h2>
+              <h2>My nutrition plan</h2>
               <div className="weekly-plan-section-actions">
                 <button
                   className="btn btn-ghost btn-small"
@@ -326,37 +323,15 @@ export default function HistoryPage() {
         >
           {showPreviousPlans ? 'Hide previous plans' : 'Previous plans'}
         </button>
-        {showPreviousPlans && (archivedPlans === undefined ? (
+        {showPreviousPlans && (archivedPlans === undefined || inactiveSeasonPlans === undefined ? (
           <div className="card weekly-plan-empty">
             <p className="muted small">Loading previous plans…</p>
           </div>
-        ) : archivedPlans.length ? (
-          <>
-            <select
-              aria-label="View a previous plan"
-              value={selectedArchive}
-              onChange={(event) => setSelectedArchive(event.target.value)}
-            >
-              <option value="">Choose a previous plan</option>
-              {archivedPlans.slice().reverse().map((plan) => (
-                <option key={plan.id} value={plan.id}>
-                  {plan.name} · {new Date(plan.archivedAt).toLocaleDateString('en-US')}
-                </option>
-              ))}
-            </select>
-            {selectedHistoricalPlan && (
-              <div className="card weekly-plan-archive">
-                <strong>{selectedHistoricalPlan.name}</strong>
-                <PlanSchedule plan={selectedHistoricalPlan} />
-                <p className="muted small">Archived {new Date(selectedHistoricalPlan.archivedAt).toLocaleDateString('en-US')}</p>
-              </div>
-            )}
-          </>
         ) : (
-          <div className="card weekly-plan-empty">
-            <strong>No previous plans yet</strong>
-            <p className="muted small">When you replace a plan, it will appear here.</p>
-          </div>
+          <>
+            <PreviousPlanSection section="training" archivedPlans={archivedPlans} seasonPlans={inactiveSeasonPlans} />
+            <PreviousPlanSection section="nutrition" archivedPlans={archivedPlans} seasonPlans={inactiveSeasonPlans} />
+          </>
         ))}
       </section>
       {editingPlan && (
@@ -422,13 +397,8 @@ export default function HistoryPage() {
             )}
             {coachPreview.section === 'nutrition' && (
               <>
-                <CoachNutritionReview
-                  plan={coachPreview.plan}
-                  onChange={(plan) => setCoachPreview((current) => current ? { ...current, plan } : current)}
-                />
-                {!reviewComplete(coachPreview.plan) && (
-                  <p className="error small" role="status">Match each ingredient or enter its nutrition values, and enter its weight in grams before importing.</p>
-                )}
+                <p className="muted small">Recipes are imported as provided. You can edit them after importing.</p>
+                <RecipeCollection mealSlots={coachPreview.plan.mealSlots} />
               </>
             )}
             <p className="muted small">
@@ -441,7 +411,7 @@ export default function HistoryPage() {
               <button className="btn btn-ghost" onClick={() => setCoachPreview(null)} disabled={importingCoachPlan}>
                 Cancel
               </button>
-              <button className="btn btn-accent" onClick={() => void confirmCoachPlanImport()} disabled={importingCoachPlan || (coachPreview.section === 'nutrition' && !reviewComplete(coachPreview.plan))}>
+              <button className="btn btn-accent" onClick={() => void confirmCoachPlanImport()} disabled={importingCoachPlan}>
                 {importingCoachPlan ? 'Importing…' : `Import ${coachPreview.section} plan`}
               </button>
             </div>
@@ -452,18 +422,69 @@ export default function HistoryPage() {
   );
 }
 
-function PlanSchedule({ plan }: { plan: WeeklyPlan }) {
+function PreviousPlanSection({
+  section,
+  archivedPlans,
+  seasonPlans,
+}: {
+  section: PlanSection;
+  archivedPlans: Awaited<ReturnType<typeof getArchivedWeeklyPlans>>;
+  seasonPlans: Awaited<ReturnType<typeof getInactiveSeasonPlans>>;
+}) {
+  const [selected, setSelected] = useState('');
+  const isTraining = section === 'training';
+  const title = isTraining ? 'Previous training plans' : 'Previous nutrition plans';
+  const hasContent = (plan: WeeklyPlan) => isTraining
+    ? Object.keys(plan.gymDays).length > 0 || Object.keys(plan.cardioDays).length > 0
+    : plan.mealSlots.length > 0 || !!plan.nutritionGoals;
+  const sectionContent = (plan: WeeklyPlan) => JSON.stringify(isTraining
+    ? {
+        gymDays: plan.gymDays,
+        cardioDays: plan.cardioDays,
+        workouts: plan.workouts.filter((workout) => Object.values(plan.gymDays).includes(workout.id)),
+      }
+    : { mealSlots: plan.mealSlots, nutritionGoals: plan.nutritionGoals });
+  const seen = new Set<string>();
+  const archived = archivedPlans.filter(hasContent).slice().reverse().filter((plan) => {
+    const key = JSON.stringify([plan.name, sectionContent(plan)]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map((plan) => ({
+    key: `archive-${plan.id}`,
+    label: `${plan.name} · ${new Date(plan.archivedAt).toLocaleDateString('en-US')}`,
+    detail: `Archived ${new Date(plan.archivedAt).toLocaleDateString('en-US')}`,
+    plan,
+  }));
+  const seasons = seasonPlans.filter(({ plan }) => hasContent(plan) && !archivedPlans.some((archivedPlan) =>
+    archivedPlan.name === plan.name && sectionContent(archivedPlan) === sectionContent(plan),
+  )).map(({ id, name, plan }) => ({
+    key: `season-${id}`,
+    label: `${plan.name} · ${name}`,
+    detail: `Saved in phase: ${name}`,
+    plan,
+  }));
+  const plans = [...archived, ...seasons];
+  const selectedPlan = plans.find((item) => item.key === selected);
   return (
-    <div className="weekly-plan-sections">
-      <section className="card weekly-plan-section" aria-label="Training plan">
-        <h3>Training plan</h3>
-        <TrainingPlanSummary plan={plan} />
-      </section>
-      <section className="card weekly-plan-section" aria-label="Nutrition plan">
-        <h3>Nutrition plan</h3>
-        <NutritionPlanSummary plan={plan} />
-      </section>
-    </div>
+    <section className="card weekly-plan-archive" aria-label={title}>
+      <h2 className="section-title flush">{title}</h2>
+      {plans.length ? (
+        <>
+          <select aria-label={`View ${title.toLowerCase()}`} value={selectedPlan?.key ?? ''} onChange={(event) => setSelected(event.target.value)}>
+            <option value="">Choose a previous {section} plan</option>
+            {plans.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+          </select>
+          {selectedPlan && (
+            <>
+              <strong>{selectedPlan.plan.name}</strong>
+              {isTraining ? <TrainingPlanSummary plan={selectedPlan.plan} /> : <NutritionPlanSummary plan={selectedPlan.plan} />}
+              <p className="muted small">{selectedPlan.detail}</p>
+            </>
+          )}
+        </>
+      ) : <p className="muted small">No previous {section} plans yet.</p>}
+    </section>
   );
 }
 
@@ -498,21 +519,65 @@ function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
   return (
     plan.mealSlots.length > 0 || plan.nutritionGoals ? (
       <>
-        <NutritionTotals label="Planned daily estimate" result={nutritionForPlan(plan.mealSlots)} goals={plan.nutritionGoals} />
-        <p className="muted small">Uses the selected plan option for each meal, not daily choices on Today.</p>
-        <p className="muted small">{plan.mealSlots.length} meals per day</p>
-        <ul className="list weekly-plan-schedule">
-          {plan.mealSlots.map((meal) => (
-            <li key={meal.id}>
-              <strong>{meal.name}</strong>
-              <span>{meal.options.map((option) => option.name).join(' · ') || 'No meal options yet'}</span>
-            </li>
-          ))}
-        </ul>
+        {(plan.nutritionGoals || plan.mealSlots.some((meal) =>
+          meal.options.some((option) => option.ingredients.some((ingredient) => ingredient.nutrition))
+        )) && (
+          <NutritionTotals
+            label={plan.mealSlots.length > 0 ? 'Planned daily estimate' : 'Daily goals'}
+            result={nutritionForPlan(plan.mealSlots)}
+            goals={plan.nutritionGoals}
+          />
+        )}
+        {plan.mealSlots.length > 0 ? (
+          <RecipeCollection mealSlots={plan.mealSlots} showNutrition />
+        ) : (
+          <p className="muted small">No meals or recipes added yet.</p>
+        )}
       </>
     ) : (
-      <p className="muted small">No meals planned yet.</p>
+      <p className="muted small">No recipes added yet.</p>
     )
+  );
+}
+
+function RecipeCollection({ mealSlots, showNutrition = false }: { mealSlots: MealPlanSlot[]; showNutrition?: boolean }) {
+  return (
+    <div className="weekly-plan-recipe-collection">
+      {mealSlots.map((meal) => (
+        <section className="card weekly-plan-recipe-meal" key={meal.id}>
+          <h3>{meal.name}</h3>
+          {meal.options.length > 0 ? meal.options.map((recipe) => (
+            <article className="card weekly-plan-recipe" key={recipe.id}>
+              <h4>{recipe.name}</h4>
+              {recipe.ingredients.length > 0 && (
+                <div>
+                  <strong>Ingredients</strong>
+                  <ul>
+                    {recipe.ingredients.map((ingredient) => (
+                      <li key={ingredient.id}>
+                        {ingredient.name} · {ingredient.amount} {ingredient.unit}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {recipe.instructions && (
+                <div>
+                  <strong>Preparation</strong>
+                  <p>{recipe.instructions}</p>
+                </div>
+              )}
+              {recipe.ingredients.length === 0 && !recipe.instructions && (
+                <p className="muted small">Add ingredients and preparation in the editor.</p>
+              )}
+              {showNutrition && recipe.ingredients.some((ingredient) => ingredient.nutrition) && (
+                <NutritionTotals result={nutritionForMeal(recipe)} />
+              )}
+            </article>
+          )) : <p className="muted small">No recipes in this meal yet.</p>}
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -726,8 +791,8 @@ function NutritionPlanEditor({
 
   return (
     <section className="card weekly-plan-editor-section weekly-plan-nutrition">
-      <h3>Nutrition plan</h3>
-      <p className="muted small">Set meal slots and add alternatives. Choose what you eat each day on Today.</p>
+      <h3>My nutrition plan</h3>
+      <p className="muted small">Build a recipe collection organized by meal. Add recipes and their ingredients or preparation.</p>
       <strong>Daily goals (optional)</strong>
       <div className="nutrition-values">
         {NUTRIENTS.map(({ key, label, unit }) => (
@@ -746,14 +811,14 @@ function NutritionPlanEditor({
       </div>
       <NutritionTotals label="Planned daily estimate" result={nutritionForPlan(mealSlots)} goals={goals} />
       <p className="muted small">
-        Estimates use the selected option for each meal, not daily choices on Today. Values may differ by brand and preparation.
+        Estimates use the selected option for each meal. Values may differ by brand and preparation.
         Weigh foods as described. For your own products, enter values from the label.
       </p>
       <p className="muted small">
         Basic food values adapted from <a href="https://www.livsmedelsverket.se/om-oss/psidata/livsmedelsdatabasen" target="_blank" rel="noreferrer">Swedish Food Agency food composition database</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> (accessed 26 Dec 2026).
       </p>
       <label className="weekly-plan-name">
-        Meals per day
+        Meal categories
         <input
           type="number"
           min="0"
@@ -788,7 +853,7 @@ function NutritionPlanEditor({
             <section className="card weekly-plan-meal-option" key={option.id}>
               <div className="weekly-plan-meal-option-heading">
                 <label>
-                  Meal option
+                  Recipe
                   <input
                     value={option.name}
                     maxLength={100}
@@ -913,7 +978,7 @@ function NutritionPlanEditor({
               options: [...meal.options, { id: uid(), name: `Option ${meal.options.length + 1}`, ingredients: [], instructions: '' }],
             })}
           >
-            <Icon name="plus" size={14} /> Add meal option
+            <Icon name="plus" size={14} /> Add recipe
           </button>
           <label>
             Add meal suggestion

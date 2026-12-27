@@ -436,12 +436,6 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .coach-plan-preview { display: flex; flex-direction: column; gap: 10px; }
 .coach-plan-preview > p { margin: 0; }
-.coach-nutrition-review, .coach-nutrition-meal, .coach-nutrition-option, .coach-nutrition-ingredient { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.coach-nutrition-meal, .coach-nutrition-option { padding: 12px; }
-.coach-nutrition-option p, .coach-nutrition-review p { margin: 0; }
-.coach-nutrition-ingredient { border-top: 1px solid var(--border); padding-top: 10px; }
-.coach-nutrition-review label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
-.coach-nutrition-review select, .coach-nutrition-review input { min-width: 0; width: 100%; }
 .weekly-plan-workouts { display: flex; flex-direction: column; gap: 10px; }
 .weekly-plan-workouts-heading, .weekly-plan-workout, .weekly-workout-exercise-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .weekly-plan-workouts-heading h3 { margin: 0; font-size: 1rem; }
@@ -483,6 +477,12 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-schedule li { display: flex; flex-direction: column; gap: 3px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .weekly-plan-schedule li:last-child { padding-bottom: 0; border-bottom: 0; }
 .weekly-plan-schedule li span { color: var(--muted); font-size: 0.9rem; }
+.weekly-plan-recipe-collection, .weekly-plan-recipe-meal, .weekly-plan-recipe { display: flex; flex-direction: column; gap: 10px; }
+.weekly-plan-recipe-meal, .weekly-plan-recipe { padding: 12px; }
+.weekly-plan-recipe-meal h3, .weekly-plan-recipe h4 { margin: 0; }
+.weekly-plan-recipe > div > strong { font-size: 0.9rem; }
+.weekly-plan-recipe ul { margin: 4px 0 0; padding-left: 20px; }
+.weekly-plan-recipe p { margin: 4px 0 0; white-space: pre-wrap; }
 .weekly-plan-editor-days { display: flex; flex-direction: column; gap: 10px; }
 .weekly-plan-editor-day { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
 .weekly-plan-editor-day h3 { margin: 0; font-size: 1rem; }
@@ -497,12 +497,6 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-workout-set-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .weekly-workout-set-fields label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85rem; }
 .weekly-plan-archive { display: flex; flex-direction: column; gap: 8px; }
-.daily-meal-plan { display: flex; flex-direction: column; gap: 12px; }
-.daily-meal-plan h2 { margin: 0; font-size: 1rem; }
-.daily-meal-slot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
-.daily-meal-slot label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 0.85rem; }
-.daily-meal-details ul { margin: 0; padding-left: 20px; }
-.daily-meal-details p { margin: 4px 0 0; color: var(--muted); white-space: pre-wrap; }
 .hist-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .hist-table td { padding: 3px 12px 3px 0; }
 .hist-table tr.warm td:first-child { color: var(--warm); }
