@@ -9,7 +9,13 @@ import { setSetting, useSettings } from '../lib/settings';
 import { useAllData } from '../lib/useData';
 import { Icon } from '../components/Icon';
 import { CoachMeasurements } from '../components/CoachMeasurements';
-import { getCompletedCardioPlanMinutesBetween, localDayKey } from '../lib/dailyChecklist';
+import {
+  getCompletedCardioPlanMinutesBetween,
+  getDailyChecklistEntriesBetween,
+  localDayKey,
+  recentLocalDayKeys,
+  stepsForStats,
+} from '../lib/dailyChecklist';
 import { getSeasonState } from '../lib/seasonStorage';
 import { prepReportProgress } from '../lib/seasons';
 
@@ -103,6 +109,9 @@ export default function ReportPage() {
             : `Week ${prepReport.week}, ${prepReport.weeksOut} week${prepReport.weeksOut === 1 ? '' : 's'} out`}
         </p>
       )}
+      <DailyAverages today={today} unit={unit} />
+      <ReportTime weekStart={weekStart} report={report} />
+      <TrainingVolume volume={report?.volume ?? 0} unit={unit} />
 
       {!report ? (
         <>
@@ -111,7 +120,6 @@ export default function ReportPage() {
         </>
       ) : (
         <>
-          <ReportTime report={report} />
           <section className="card">
             <h2 className="section-title flush">Notes from this week's workouts</h2>
             {report.workoutNotes.length ? (
@@ -215,9 +223,49 @@ export default function ReportPage() {
   );
 }
 
-function ReportTime({ report }: { report: WeeklyReport }) {
-  const startDate = localDayKey(new Date(report.weekStart));
-  const endDate = localDayKey(new Date(report.weekEnd - DAY));
+function DailyAverages({ today, unit }: { today: string; unit: string }) {
+  const days = recentLocalDayKeys(7, new Date(`${today}T12:00:00`));
+  const entries = useLiveQuery(
+    () => getDailyChecklistEntriesBetween(days[0], days[days.length - 1]),
+    [today],
+  );
+  const weights = (entries ?? []).flatMap((entry) => entry.morningWeight == null ? [] : [entry.morningWeight]);
+  const steps = (entries ?? []).flatMap((entry) => {
+    const value = stepsForStats(entry);
+    return value == null ? [] : [value];
+  });
+  const average = (values: number[]) =>
+    values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const averageWeight = average(weights);
+  const averageSteps = average(steps);
+
+  return (
+    <section>
+      <h2 className="section-title flush">Daily averages · rolling 7 days</h2>
+      <p className="muted small stats-range-note">Including today, regardless of the report week. Average uses days with a value recorded.</p>
+      <div className="stats-rolling-averages">
+        <div className="card stats-average-card">
+          <span className="muted small">Morning weight</span>
+          <strong className="stats-average-value">
+            {entries === undefined ? 'Loading…' : averageWeight == null ? '—' : `${fmtNum(Math.round(averageWeight * 10) / 10)} ${unit}`}
+          </strong>
+          <span className="muted small">{weights.length} of 7 days logged</span>
+        </div>
+        <div className="card stats-average-card">
+          <span className="muted small">Steps</span>
+          <strong className="stats-average-value">
+            {entries === undefined ? 'Loading…' : averageSteps == null ? '—' : Math.round(averageSteps).toLocaleString()}
+          </strong>
+          <span className="muted small">{steps.length} of 7 days logged</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ReportTime({ weekStart, report }: { weekStart: number; report: WeeklyReport | null | undefined }) {
+  const startDate = localDayKey(new Date(weekStart));
+  const endDate = localDayKey(new Date(startOfWeek(weekStart + 8 * DAY) - DAY));
   const cardioMinutes = useLiveQuery(
     () => getCompletedCardioPlanMinutesBetween(startDate, endDate),
     [startDate, endDate],
@@ -229,8 +277,8 @@ function ReportTime({ report }: { report: WeeklyReport }) {
       <div className="kpis">
         <Kpi
           label="Gym training"
-          value={hoursAndMinutes(report.minutes)}
-          usual={report.usual ? hoursAndMinutes(report.usual.minutes) : undefined}
+          value={hoursAndMinutes(report?.minutes ?? 0)}
+          usual={report?.usual ? hoursAndMinutes(report.usual.minutes) : undefined}
           raw
         />
         <Kpi
@@ -238,6 +286,17 @@ function ReportTime({ report }: { report: WeeklyReport }) {
           value={cardioMinutes === undefined ? 'Loading…' : hoursAndMinutes(cardioMinutes)}
           raw
         />
+      </div>
+    </section>
+  );
+}
+
+function TrainingVolume({ volume, unit }: { volume: number; unit: string }) {
+  return (
+    <section>
+      <h2 className="section-title flush">Training volume</h2>
+      <div className="kpis">
+        <Kpi label="Total weight lifted · working sets" value={`${fmtNum(Math.round(volume * 10) / 10)} ${unit}`} />
       </div>
     </section>
   );

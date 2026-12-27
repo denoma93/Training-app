@@ -98,6 +98,24 @@ describe('weekly report', () => {
     expect(report.sets).toBe(0);
   });
 
+  it('totals completed working-set weight times reps for finished workouts in the selected week', () => {
+    const data: Data = { workouts: [], sets: [], exercises: EX };
+    const currentId = add(data, THIS_WEEK + DAY, 'Current', [['Barbell Curl', 1]]);
+    const currentSet = data.sets.find((set) => set.workoutId === currentId)!;
+    data.sets.push(
+      { ...currentSet, id: 'warmup', warmup: true, weight: 100 },
+      { ...currentSet, id: 'incomplete', done: false, weight: 100 },
+      { ...currentSet, id: 'drop', weight: 20, reps: 5, dropIndex: 1 },
+      { ...currentSet, id: 'missing-reps', reps: null },
+    );
+    add(data, LAST_WEEK + DAY, 'Previous', [['Barbell Curl', 1]]);
+    const openId = add(data, THIS_WEEK + 2 * DAY, 'Open', [['Barbell Curl', 1]], true);
+    data.sets.find((set) => set.workoutId === openId)!.done = true;
+
+    expect(weeklyReport(data, THIS_WEEK)?.volume).toBe(600);
+    expect(weeklyReport(data, LAST_WEEK)?.volume).toBe(500);
+  });
+
   it('includes notes only from completed workouts in the selected week', () => {
     const data = build(false);
     data.workouts.push(

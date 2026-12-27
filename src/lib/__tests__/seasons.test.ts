@@ -11,7 +11,7 @@ import {
   prepReportProgress,
 } from '../seasons';
 import { getSeasonState } from '../seasonStorage';
-import { createWeeklyPlan, deleteWorkoutFromLibrary, getCurrentWeeklyPlan, getWorkoutLibrary, saveWeeklyPlan } from '../weeklyPlan';
+import { createWeeklyPlan, deleteWorkoutFromLibrary, getArchivedWeeklyPlans, getCurrentWeeklyPlan, getInactiveSeasonPlans, getWorkoutLibrary, saveWeeklyPlan } from '../weeklyPlan';
 
 describe('season profiles', () => {
   beforeEach(async () => {
@@ -76,5 +76,67 @@ describe('season profiles', () => {
     await activateSeason(phase.id);
     expect(await getWorkoutLibrary()).toEqual([]);
     expect(await getCurrentWeeklyPlan()).toMatchObject({ workouts: [], gymDays: {} });
+  });
+
+  it('keeps a phase nutrition plan in previous plans after ending and editing the phase again', async () => {
+    const phase = await createAndActivateSeason(
+      { phase: 'on-prep', name: 'Prep', competitionDate: '2026-06-01' },
+      '2026-01-01',
+    );
+    const plan = createWeeklyPlan('Prep food');
+    plan.mealSlots = [{
+      id: 'breakfast',
+      name: 'Breakfast',
+      options: [{ id: 'oats', name: 'Oats', ingredients: [], instructions: 'Cook.' }],
+    }];
+    await saveWeeklyPlan(plan);
+    await deactivateSeason();
+
+    expect(await getCurrentWeeklyPlan()).toBeNull();
+    expect(await getInactiveSeasonPlans()).toMatchObject([{ id: phase.id, plan: { mealSlots: plan.mealSlots } }]);
+    expect(await getArchivedWeeklyPlans()).toMatchObject([{ name: 'Prep food', mealSlots: plan.mealSlots }]);
+
+    await activateSeason(phase.id);
+    const changed = structuredClone(plan);
+    changed.mealSlots[0].options[0].name = 'Overnight oats';
+    await saveWeeklyPlan(changed);
+    await deactivateSeason();
+    const archives = await getArchivedWeeklyPlans();
+    expect(archives).toHaveLength(2);
+    expect(archives.map((item) => item.mealSlots[0].options[0].name)).toEqual(['Oats', 'Overnight oats']);
+    expect(new Set(archives.map((item) => item.id)).size).toBe(2);
+
+    await activateSeason(phase.id);
+    await deactivateSeason();
+    expect(await getArchivedWeeklyPlans()).toHaveLength(2);
+  });
+
+  it('exposes plans from phases ended before archiving was introduced', async () => {
+    const phase = await createAndActivateSeason({ phase: 'off-season', name: 'Old phase' }, '2026-01-01');
+    const plan = createWeeklyPlan('Saved recipes');
+    plan.mealSlots = [{ id: 'lunch', name: 'Lunch', options: [] }];
+    await saveWeeklyPlan(plan);
+    const state = await getSeasonState();
+    await db.settings.put({ key: 'seasonState', value: { ...state, activeSeasonId: null } });
+
+    expect(await getInactiveSeasonPlans()).toMatchObject([{ id: phase.id, name: 'Old phase', plan: { mealSlots: plan.mealSlots } }]);
+  });
+
+  it('archives the outgoing phase when activating another saved phase', async () => {
+    const first = await createAndActivateSeason({ phase: 'off-season', name: 'First' }, '2026-01-01');
+    const plan = createWeeklyPlan('First plan');
+    plan.cardioDays.monday = { minutes: 20 };
+    await saveWeeklyPlan(plan);
+    const second = await createAndActivateSeason({ phase: 'off-season', name: 'Second' }, '2026-01-01');
+    const secondPlan = { ...plan, cardioDays: { friday: { minutes: 30 } } };
+    await saveWeeklyPlan(secondPlan);
+
+    await activateSeason(first.id);
+    expect((await getSeasonState()).activeSeasonId).toBe(first.id);
+    expect(await getArchivedWeeklyPlans()).toMatchObject([
+      { cardioDays: { monday: { minutes: 20 } } },
+      { cardioDays: { friday: { minutes: 30 } } },
+    ]);
+    expect((await getInactiveSeasonPlans()).some((item) => item.id === second.id)).toBe(true);
   });
 });

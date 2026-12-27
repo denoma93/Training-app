@@ -3,6 +3,7 @@ import { MAJOR_MUSCLES, muscleShare, prTimeline, startOfWeek, type Data, type PR
 import { headsForExercise, headsOfMuscle, type Head } from './anatomy';
 import { sessionBest } from './progression';
 import { workoutDurationMs } from './workoutTiming';
+import { volume } from './stats';
 
 const DAY = 86400000;
 const WEEK = 7 * DAY;
@@ -125,6 +126,7 @@ export interface WeeklyReport {
   weekEnd: number;
   workouts: number;
   minutes: number;
+  volume: number;
   sets: number;
   usual: Usual | null;
   prs: PREvent[];
@@ -143,6 +145,7 @@ export function weeklyReport(data: Data, weekStartTs: number): WeeklyReport | nu
   const weekEnd = startOfWeek(weekStart + WEEK + DAY);
   const ss = sessions(data, weekStart, weekEnd);
   if (!ss.length) return null;
+  const workoutIds = new Set(ss.map(({ workout }) => workout.id));
   const usual = usualWeek(data, weekStart);
   const { sets, freq } = weekMuscles(ss);
   const hsWeek = headSets(data, weekStart, weekEnd);
@@ -229,6 +232,7 @@ export function weeklyReport(data: Data, weekStartTs: number): WeeklyReport | nu
     weekEnd,
     workouts: ss.length,
     minutes: ss.reduce((a, s) => a + workoutDurationMs(s.workout) / 60000, 0),
+    volume: volume(data.sets.filter((set) => workoutIds.has(set.workoutId))),
     sets: MAJOR_MUSCLES.reduce((a, m) => a + sets[m], 0),
     usual,
     prs,

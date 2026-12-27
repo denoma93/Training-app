@@ -1,6 +1,6 @@
 import { db, uid } from './db';
 import { getDailyChecklistTasks, DAILY_CHECKLIST_TASKS_KEY, localDayKey } from './dailyChecklist';
-import { CURRENT_WEEKLY_PLAN_KEY, getCurrentWeeklyPlan } from './weeklyPlan';
+import { archiveWeeklyPlanSnapshot, CURRENT_WEEKLY_PLAN_KEY, getCurrentWeeklyPlan } from './weeklyPlan';
 import {
   isDayKey,
   normalizeSeasonState,
@@ -47,19 +47,20 @@ function validateInput(input: NewSeasonInput, startedOn: string) {
 
 export async function createAndActivateSeason(input: NewSeasonInput, startedOn = localDayKey()): Promise<SeasonProfile> {
   const name = validateInput(input, startedOn);
-  const config = await currentConfig();
-  const profile: SeasonProfile = {
-    ...config,
-    id: uid(),
-    name,
-    phase: input.phase,
-    startedOn,
-    ...(input.phase === 'on-prep' ? { competitionDate: input.competitionDate } : {}),
-    ...(input.phase === 'reverse' ? { plannedWeeks: input.plannedWeeks } : {}),
-    extensionWeeks: 0,
-  };
-  await db.transaction('rw', db.settings, async () => {
+  return db.transaction('rw', db.settings, async () => {
+    const config = await currentConfig();
+    const profile: SeasonProfile = {
+      ...config,
+      id: uid(),
+      name,
+      phase: input.phase,
+      startedOn,
+      ...(input.phase === 'on-prep' ? { competitionDate: input.competitionDate } : {}),
+      ...(input.phase === 'reverse' ? { plannedWeeks: input.plannedWeeks } : {}),
+      extensionWeeks: 0,
+    };
     const state = normalizeSeasonState((await db.settings.get(SEASON_STATE_KEY))?.value);
+    if (state.activeSeasonId && config.weeklyPlan) await archiveWeeklyPlanSnapshot(config.weeklyPlan);
     await db.settings.put({
       key: SEASON_STATE_KEY,
       value: {
@@ -69,16 +70,19 @@ export async function createAndActivateSeason(input: NewSeasonInput, startedOn =
         noSeasonConfig: state.activeSeasonId ? state.noSeasonConfig : config,
       },
     });
+    return profile;
   });
-  return profile;
 }
 
 export async function activateSeason(id: string): Promise<void> {
-  const config = await currentConfig();
   await db.transaction('rw', db.settings, async () => {
+    const config = await currentConfig();
     const state = normalizeSeasonState((await db.settings.get(SEASON_STATE_KEY))?.value);
     const profile = state.profiles.find((item) => item.id === id);
     if (!profile) throw new Error('The saved phase could not be found.');
+    if (state.activeSeasonId && state.activeSeasonId !== id && config.weeklyPlan) {
+      await archiveWeeklyPlanSnapshot(config.weeklyPlan);
+    }
     const nextState = {
       ...state,
       activeSeasonId: profile.id,
@@ -98,6 +102,8 @@ export async function deactivateSeason(): Promise<void> {
   await db.transaction('rw', db.settings, async () => {
     const state = normalizeSeasonState((await db.settings.get(SEASON_STATE_KEY))?.value);
     if (!state.activeSeasonId) return;
+    const currentPlan = await getCurrentWeeklyPlan();
+    if (currentPlan) await archiveWeeklyPlanSnapshot(currentPlan);
     if (state.noSeasonConfig) await writeConfig(state.noSeasonConfig);
     await db.settings.put({
       key: SEASON_STATE_KEY,

@@ -10,6 +10,7 @@ import {
   type Weekday,
 } from './weeklyPlan';
 import { validSupersetPairs } from './supersets';
+import { NUTRIENTS, type NutritionValues } from './nutrition';
 
 export const COACH_PLAN_FORMAT = 'training-app-coach-plan';
 export const COACH_PLAN_VERSION = 1;
@@ -34,6 +35,7 @@ interface CoachTrainingData {
 
 interface CoachNutritionData {
   mealSlots: MealPlanSlot[];
+  nutritionGoals?: NutritionValues;
 }
 
 export interface CoachTrainingPlanFile {
@@ -206,6 +208,20 @@ function parseTrainingData(value: unknown): CoachTrainingData {
   return { workouts, exercises, gymDays, cardioDays };
 }
 
+function parseNutritionValues(value: unknown, label: string): NutritionValues {
+  if (!isRecord(value)) throw new Error(`${label} must contain valid nutrition values.`);
+  const result: NutritionValues = {};
+  for (const { key } of NUTRIENTS) {
+    const number = value[key];
+    if (number === undefined) continue;
+    if (typeof number !== 'number' || !Number.isFinite(number) || number < 0) {
+      throw new Error(`${label} must contain valid nutrition values.`);
+    }
+    result[key] = number;
+  }
+  return result;
+}
+
 function parseMealSlots(value: unknown): MealPlanSlot[] {
   if (!Array.isArray(value) || value.length > MAX_MEALS_PER_DAY) {
     throw new Error('The nutrition section must include a valid meal list.');
@@ -220,11 +236,19 @@ function parseMealSlots(value: unknown): MealPlanSlot[] {
       }
       const ingredients = option.ingredients.map((ingredient): MealPlanSlot['options'][number]['ingredients'][number] => {
         if (!isRecord(ingredient)) throw new Error('An ingredient entry in the coach file is invalid.');
+        const source = ingredient.nutritionSource;
+        if (source !== undefined && (!isRecord(source) || !Number.isInteger(source.id) ||
+          typeof source.name !== 'string' || !source.name.trim())) {
+          throw new Error('An ingredient nutrition source in the coach file is invalid.');
+        }
         return {
           id: requiredText(ingredient.id, 'Ingredient ID', 120),
           name: requiredText(ingredient.name, 'Ingredient name', 100),
           amount: requiredText(ingredient.amount, 'Ingredient amount', 40),
           unit: requiredText(ingredient.unit, 'Ingredient unit', 30),
+          ...(ingredient.nutrition !== undefined ? { nutrition: parseNutritionValues(ingredient.nutrition, 'Ingredient nutrition') } : {}),
+          ...(isRecord(source) && typeof source.id === 'number' && typeof source.name === 'string'
+            ? { nutritionSource: { id: source.id, name: source.name.trim() } } : {}),
         };
       });
       if (typeof option.instructions !== 'string') {
@@ -241,6 +265,7 @@ function parseMealSlots(value: unknown): MealPlanSlot[] {
       id: requiredText(item.id, 'Meal ID', 120),
       name: requiredText(item.name, 'Meal name', 60),
       options,
+      ...(item.plannedOptionId !== undefined ? { plannedOptionId: requiredText(item.plannedOptionId, 'Planned option ID', 120) } : {}),
     };
   });
   if (!isValidMealPlanSlots(meals)) {
@@ -282,7 +307,11 @@ export function parseCoachPlan(text: string): CoachPlanFile {
       version: COACH_PLAN_VERSION,
       section: 'nutrition',
       name,
-      data: { mealSlots },
+      data: {
+        mealSlots,
+        ...(value.data.nutritionGoals !== undefined
+          ? { nutritionGoals: parseNutritionValues(value.data.nutritionGoals, 'Nutrition goals') } : {}),
+      },
     };
   }
   throw new Error('Choose a coach file for either a training or nutrition plan.');
@@ -391,7 +420,10 @@ export function prepareCoachPlanImport(
     workoutCount = workouts.length;
     exerciseCount = new Set(workouts.flatMap((workout) => workout.exerciseIds)).size;
   } else {
-    Object.assign(plan, { mealSlots: structuredClone(coachPlan.data.mealSlots) });
+    Object.assign(plan, {
+      mealSlots: structuredClone(coachPlan.data.mealSlots),
+      ...(coachPlan.data.nutritionGoals !== undefined ? { nutritionGoals: structuredClone(coachPlan.data.nutritionGoals) } : {}),
+    });
     mealOptionCount = coachPlan.data.mealSlots.reduce((count, meal) => count + meal.options.length, 0);
   }
 

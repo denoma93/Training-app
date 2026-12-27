@@ -13,6 +13,7 @@ import {
   getScheduledDailyTasks,
   isoWeekNumber,
   markDailyGymComplete,
+  recentLocalDayKeys,
   saveDailyChecklistTemplate,
   saveDailyChecklistTasks,
   scheduledDailyTasks,
@@ -84,12 +85,13 @@ describe('daily checklist', () => {
   });
 
   it('keeps daily metrics available across dates for rolling averages', async () => {
-    await updateDailyChecklistEntry('2026-12-17', (entry) => ({ ...entry, morningWeight: 70.5, steps: 8_000 }));
-    await updateDailyChecklistEntry('2026-12-18', (entry) => ({ ...entry, morningWeight: 70, steps: 10_000 }));
+    await updateDailyChecklistEntry('2026-12-20', (entry) => ({ ...entry, morningWeight: 70.5, steps: 8_000 }));
+    await updateDailyChecklistEntry('2026-12-21', (entry) => ({ ...entry, morningWeight: 70, steps: 10_000 }));
+    const days = recentLocalDayKeys(7, new Date('2026-12-21T12:00:00'));
 
-    expect(await getDailyChecklistEntriesBetween('2026-12-12', '2026-12-18')).toMatchObject([
-      { date: '2026-12-17', morningWeight: 70.5, steps: 8_000 },
-      { date: '2026-12-18', morningWeight: 70, steps: 10_000 },
+    expect(await getDailyChecklistEntriesBetween(days[0], days[6])).toMatchObject([
+      { date: '2026-12-20', morningWeight: 70.5, steps: 8_000 },
+      { date: '2026-12-21', morningWeight: 70, steps: 10_000 },
     ]);
   });
 
