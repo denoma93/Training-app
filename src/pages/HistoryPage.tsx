@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useId, useRef, useState, type ChangeEvent } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
 import { db, uid, type Exercise, type RepTarget, type WorkoutTemplate } from '../lib/db';
@@ -544,40 +544,65 @@ function RecipeCollection({ mealSlots, showNutrition = false }: { mealSlots: Mea
   return (
     <div className="weekly-plan-recipe-collection">
       {mealSlots.map((meal) => (
-        <section className="card weekly-plan-recipe-meal" key={meal.id}>
-          <h3>{meal.name}</h3>
-          {meal.options.length > 0 ? meal.options.map((recipe) => (
-            <article className="card weekly-plan-recipe" key={recipe.id}>
-              <h4>{recipe.name}</h4>
-              {recipe.ingredients.length > 0 && (
-                <div>
-                  <strong>Ingredients</strong>
-                  <ul>
-                    {recipe.ingredients.map((ingredient) => (
-                      <li key={ingredient.id}>
-                        {ingredient.name} · {ingredient.amount} {ingredient.unit}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {recipe.instructions && (
-                <div>
-                  <strong>Preparation</strong>
-                  <p>{recipe.instructions}</p>
-                </div>
-              )}
-              {recipe.ingredients.length === 0 && !recipe.instructions && (
-                <p className="muted small">Add ingredients and preparation in the editor.</p>
-              )}
-              {showNutrition && recipe.ingredients.some((ingredient) => ingredient.nutrition) && (
-                <NutritionTotals result={nutritionForMeal(recipe)} />
-              )}
-            </article>
-          )) : <p className="muted small">No recipes in this meal yet.</p>}
-        </section>
+        <details className="card weekly-plan-recipe-meal" key={meal.id}>
+          <summary>
+            <strong>{meal.name}</strong>
+            <span className="muted small">{meal.options.length} {meal.options.length === 1 ? 'recipe' : 'recipes'}</span>
+            <Icon name="down" size={18} />
+          </summary>
+          <div className="weekly-plan-meal-recipes">
+            {meal.options.length > 0 ? meal.options.map((recipe) => (
+              <RecipeItem key={recipe.id} recipe={recipe} showNutrition={showNutrition} />
+            )) : <p className="muted small">No recipes in this meal yet.</p>}
+          </div>
+        </details>
       ))}
     </div>
+  );
+}
+
+function RecipeItem({ recipe, showNutrition }: { recipe: MealOption; showNutrition: boolean }) {
+  const [open, setOpen] = useState(false);
+  const contentId = useId();
+  return (
+    <article className="weekly-plan-recipe">
+      <button
+        type="button"
+        className="btn btn-ghost weekly-plan-recipe-button"
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {recipe.name}
+        <Icon name={open ? 'up' : 'down'} size={18} />
+      </button>
+      <div id={contentId} className="weekly-plan-recipe-details" hidden={!open}>
+        {recipe.ingredients.length > 0 && (
+          <div>
+            <strong>Ingredients</strong>
+            <ul>
+              {recipe.ingredients.map((ingredient) => (
+                <li key={ingredient.id}>
+                  {ingredient.name} · {ingredient.amount} {ingredient.unit}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {recipe.instructions && (
+          <div>
+            <strong>Preparation</strong>
+            <p>{recipe.instructions}</p>
+          </div>
+        )}
+        {recipe.ingredients.length === 0 && !recipe.instructions && (
+          <p className="muted small">Add ingredients and preparation in the editor.</p>
+        )}
+        {showNutrition && recipe.ingredients.some((ingredient) => ingredient.nutrition) && (
+          <NutritionTotals result={nutritionForMeal(recipe)} />
+        )}
+      </div>
+    </article>
   );
 }
 

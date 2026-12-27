@@ -477,10 +477,19 @@ textarea { min-height: 72px; resize: vertical; }
 .weekly-plan-schedule li { display: flex; flex-direction: column; gap: 3px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .weekly-plan-schedule li:last-child { padding-bottom: 0; border-bottom: 0; }
 .weekly-plan-schedule li span { color: var(--muted); font-size: 0.9rem; }
-.weekly-plan-recipe-collection, .weekly-plan-recipe-meal, .weekly-plan-recipe { display: flex; flex-direction: column; gap: 10px; }
-.weekly-plan-recipe-meal, .weekly-plan-recipe { padding: 12px; }
-.weekly-plan-recipe-meal h3, .weekly-plan-recipe h4 { margin: 0; }
-.weekly-plan-recipe > div > strong { font-size: 0.9rem; }
+.weekly-plan-recipe-collection, .weekly-plan-meal-recipes, .weekly-plan-recipe { display: flex; flex-direction: column; gap: 10px; }
+.weekly-plan-recipe-meal { padding: 12px; }
+.weekly-plan-recipe-meal > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; list-style: none; }
+.weekly-plan-recipe-meal > summary::-webkit-details-marker { display: none; }
+.weekly-plan-recipe-meal > summary > strong { flex: 1; }
+.weekly-plan-recipe-meal > summary > svg { color: var(--muted); }
+.weekly-plan-recipe-meal[open] > summary > svg { transform: rotate(180deg); }
+.weekly-plan-meal-recipes { padding-top: 10px; }
+.weekly-plan-meal-recipes > p { margin: 0; }
+.weekly-plan-recipe-button { width: 100%; justify-content: space-between; white-space: normal; text-align: left; }
+.weekly-plan-recipe-button svg { flex: none; }
+.weekly-plan-recipe-details:not([hidden]) { display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 8px; }
+.weekly-plan-recipe-details > div > strong { font-size: 0.9rem; }
 .weekly-plan-recipe ul { margin: 4px 0 0; padding-left: 20px; }
 .weekly-plan-recipe p { margin: 4px 0 0; white-space: pre-wrap; }
 .weekly-plan-editor-days { display: flex; flex-direction: column; gap: 10px; }
