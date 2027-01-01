@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { liveQuery } from 'dexie';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, uid } from '../db';
 import {
+  dailyMetricAverages,
   DEFAULT_DAILY_TASKS,
   deleteDailyChecklistTemplate,
   emptyDailyChecklistEntry,
@@ -93,6 +95,58 @@ describe('daily checklist', () => {
       { date: '2026-12-20', morningWeight: 70.5, steps: 8_000 },
       { date: '2026-12-21', morningWeight: 70, steps: 10_000 },
     ]);
+  });
+
+  it('averages recorded days separately and uses captured step goals only when no count is entered', () => {
+    const task = { id: 'steps', label: 'Steps', type: 'steps' as const, enabled: true, target: 8_000 };
+    const entries = [
+      { ...emptyDailyChecklistEntry('2026-12-15'), morningWeight: 70, steps: 6_000 },
+      { ...setDailyTaskCompletion(emptyDailyChecklistEntry('2026-12-16'), task, true), morningWeight: 72 },
+      { ...emptyDailyChecklistEntry('2026-12-17'), steps: 0 },
+      emptyDailyChecklistEntry('2026-12-18'),
+    ];
+    expect(dailyMetricAverages(entries)).toEqual({
+      weight: { average: 71, days: 2 },
+      steps: { average: 14_000 / 3, days: 3 },
+    });
+    expect(dailyMetricAverages([])).toEqual({
+      weight: { average: null, days: 0 },
+      steps: { average: null, days: 0 },
+    });
+  });
+
+  it('uses the selected week and updates averages when its entries are saved or edited', async () => {
+    const previousDays = weekLocalDayKeys('2026-12-20');
+    const days = weekLocalDayKeys('2026-12-21');
+    await updateDailyChecklistEntry('2026-12-20', (entry) => ({ ...entry, morningWeight: 100, steps: 1 }));
+    await updateDailyChecklistEntry('2026-12-21', (entry) => ({ ...entry, morningWeight: 70, steps: 8_000 }));
+    expect(dailyMetricAverages(await getDailyChecklistEntriesBetween(previousDays[0], previousDays[6]))).toEqual({
+      weight: { average: 100, days: 1 }, steps: { average: 1, days: 1 },
+    });
+    let result: ReturnType<typeof dailyMetricAverages> | undefined;
+    let queryError: unknown;
+    const subscription = liveQuery(async () =>
+      dailyMetricAverages(await getDailyChecklistEntriesBetween(days[0], days[6])),
+    ).subscribe({
+      next: (value) => { result = value; },
+      error: (error) => { queryError = error; },
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(queryError).toBeUndefined();
+        expect(result).toEqual({ weight: { average: 70, days: 1 }, steps: { average: 8_000, days: 1 } });
+      });
+      await updateDailyChecklistEntry('2026-12-22', (entry) => ({ ...entry, morningWeight: 74, steps: 12_000 }));
+      await vi.waitFor(() => expect(result).toEqual({
+        weight: { average: 72, days: 2 }, steps: { average: 10_000, days: 2 },
+      }));
+      await updateDailyChecklistEntry('2026-12-22', (entry) => ({ ...entry, morningWeight: 76, steps: 14_000 }));
+      await vi.waitFor(() => expect(result).toEqual({
+        weight: { average: 73, days: 2 }, steps: { average: 11_000, days: 2 },
+      }));
+    } finally {
+      subscription.unsubscribe();
+    }
   });
 
   it('uses the goal captured when a blank steps task is completed, until it is unchecked', async () => {

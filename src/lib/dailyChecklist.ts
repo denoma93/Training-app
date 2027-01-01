@@ -140,6 +140,19 @@ export function stepsForStats(entry: DailyChecklistEntry): number | null {
   return null;
 }
 
+export function dailyMetricAverages(entries: DailyChecklistEntry[]) {
+  const weights = entries.flatMap((entry) => entry.morningWeight == null ? [] : [entry.morningWeight]);
+  const steps = entries.flatMap((entry) => {
+    const value = stepsForStats(entry);
+    return value == null ? [] : [value];
+  });
+  const summarize = (values: number[]) => ({
+    days: values.length,
+    average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null,
+  });
+  return { weight: summarize(weights), steps: summarize(steps) };
+}
+
 export function setDailyTaskCompletion(
   entry: DailyChecklistEntry,
   task: DailyChecklistTask,

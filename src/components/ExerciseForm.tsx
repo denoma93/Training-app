@@ -17,11 +17,17 @@ export function ExerciseForm({
   onClose,
   exercise,
   onSaved,
+  initialName = '',
+  initialMuscle = 'Chest',
+  lockMuscle = false,
 }: {
   open: boolean;
   onClose: () => void;
   exercise?: Exercise;
   onSaved?: (id: string) => void;
+  initialName?: string;
+  initialMuscle?: string;
+  lockMuscle?: boolean;
 }) {
   const [name, setName] = useState('');
   const [muscle, setMuscle] = useState('Chest');
@@ -38,8 +44,8 @@ export function ExerciseForm({
   }, [open]);
   useEffect(() => {
     if (!open) return;
-    setName(exercise?.name ?? '');
-    setMuscle(exercise?.muscle ?? 'Chest');
+    setName(exercise?.name ?? initialName);
+    setMuscle(exercise?.muscle ?? initialMuscle);
     setTargetHead(exercise?.targetHead ?? '');
     setEquipment(exercise?.equipment ?? '');
     setNotes(exercise?.notes ?? '');
@@ -47,7 +53,7 @@ export function ExerciseForm({
     setRepMax(String(exercise?.repMax ?? DEFAULT_REP_MAX));
     setDims(exercise?.variationDims ?? null);
     setError('');
-  }, [open, exercise]);
+  }, [open, exercise, initialName, initialMuscle]);
 
   async function save() {
     const min = Number(repMin);
@@ -93,7 +99,7 @@ export function ExerciseForm({
         </label>
         <label>
           Muscle group
-          <select value={muscle} onChange={(e) => setMuscle(e.target.value)}>
+          <select value={muscle} disabled={lockMuscle} onChange={(e) => setMuscle(e.target.value)}>
             {MUSCLE_GROUPS.map((m) => (
               <option key={m}>{m}</option>
             ))}

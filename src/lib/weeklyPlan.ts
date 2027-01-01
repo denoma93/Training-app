@@ -288,9 +288,10 @@ export async function archiveWeeklyPlanSnapshot(plan: WeeklyPlan): Promise<void>
     nutritionGoals: item.nutritionGoals,
   });
   if (history.some((item) => content(item) === content(plan))) return;
+  const id = history.some((item) => item.id === plan.id) ? uid() : plan.id;
   await db.settings.put({
     key: HISTORY_KEY,
-    value: [...history, { ...plan, id: uid(), archivedAt: Date.now() }],
+    value: [...history, { ...plan, id, archivedAt: Date.now() }],
   });
 }
 
@@ -399,15 +400,26 @@ export async function saveWeeklyPlan(plan: WeeklyPlan, exercisesToSave: Exercise
     }
     const storedCurrent = normalizePlan((await db.settings.get(CURRENT_WEEKLY_PLAN_KEY))?.value);
     const current = storedCurrent ? { ...storedCurrent, workouts: library } : null;
-    const history = normalizeArchived((await db.settings.get(HISTORY_KEY))?.value);
-    const archived = current && current.id !== normalized.id
-      ? [...history.filter((item) => item.id !== current.id), { ...current, archivedAt: Date.now() }]
-      : history;
+    // Season copies share the plan ID, so never replace an earlier archive entry by ID.
+    if (current && current.id !== normalized.id) await archiveWeeklyPlanSnapshot(current);
     await db.settings.put({ key: CURRENT_WEEKLY_PLAN_KEY, value: normalized });
-    await db.settings.put({ key: HISTORY_KEY, value: archived });
     await db.settings.put({ key: WORKOUT_LIBRARY_KEY, value: workouts });
     if (legacyRow) await db.settings.put({ key: 'workoutTemplates', value: [] });
     await syncSeasonConfig({ weeklyPlan: normalized });
+  });
+}
+
+export async function addRecipeToMeal(mealId: string, recipe: MealOption): Promise<void> {
+  await db.transaction('rw', [db.settings, db.exercises], async () => {
+    const plan = await getCurrentWeeklyPlan();
+    const meal = plan?.mealSlots.find((item) => item.id === mealId);
+    if (!plan || !meal) throw new Error('This meal is no longer in your nutrition plan.');
+    if (!recipe.name.trim()) throw new Error('Give the recipe a name.');
+    if (meal.options.length >= MAX_MEAL_OPTIONS) throw new Error(`A meal can hold at most ${MAX_MEAL_OPTIONS} recipes.`);
+    await saveWeeklyPlan({
+      ...plan,
+      mealSlots: plan.mealSlots.map((item) => item.id === mealId ? { ...item, options: [...item.options, recipe] } : item),
+    });
   });
 }
 

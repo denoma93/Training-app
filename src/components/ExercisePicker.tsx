@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, uid } from '../lib/db';
+import { db } from '../lib/db';
+import { ExerciseForm } from './ExerciseForm';
 import { MUSCLE_GROUPS } from '../lib/seed';
 import { latestTopSets } from '../lib/stats';
 import { fmtNum, relativeDays } from '../lib/format';
@@ -30,6 +31,7 @@ export function ExercisePicker({
 }) {
   const [q, setQ] = useState('');
   const [muscle, setMuscle] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const exercises = useLiveQuery(() => db.exercises.orderBy('name').toArray(), []);
   const latest = useLiveQuery(() => latestTopSets(), []);
   const { unit } = useSettings();
@@ -53,19 +55,16 @@ export function ExercisePicker({
     e.name.toLowerCase() === q.trim().toLowerCase() && (!onlyMuscle || e.muscle === onlyMuscle),
   );
 
-  async function create() {
-    const id = uid();
-    await db.exercises.add({ id, name: q.trim(), muscle: onlyMuscle ?? muscle ?? 'Other', videos: [], createdAt: Date.now() });
-    pick(id);
-  }
-
   function pick(id: string) {
     onPick(id);
     setQ('');
     onClose();
   }
 
+  const chipMuscle = muscle === FAV ? null : muscle;
+
   return (
+    <>
     <Sheet open={open} onClose={onClose} title={title} tall>
       <div className="search">
         <Icon name="search" size={18} />
@@ -82,10 +81,10 @@ export function ExercisePicker({
       )}
       {onlyMuscle && <p className="muted small">Choose an exercise targeting {onlyMuscle}.</p>}
       {allowCreate && q.trim() && !exact && (
-        <button className="row create-row" onClick={create}>
+        <button className="row create-row" onClick={() => setCreating(true)}>
           <Icon name="plus" />
           <span>
-            Create “<strong>{q.trim()}</strong>”{muscle ? ` (${muscle})` : ''}
+            Create “<strong>{q.trim()}</strong>”{chipMuscle ? ` (${chipMuscle})` : ''}
           </span>
         </button>
       )}
@@ -133,5 +132,14 @@ export function ExercisePicker({
         <span>Discover more exercises &amp; videos</span>
       </button>
     </Sheet>
+    <ExerciseForm
+      open={creating}
+      onClose={() => setCreating(false)}
+      onSaved={pick}
+      initialName={q.trim()}
+      initialMuscle={onlyMuscle ?? chipMuscle ?? undefined}
+      lockMuscle={!!onlyMuscle}
+    />
+    </>
   );
 }

@@ -80,7 +80,7 @@ export async function activateSeason(id: string): Promise<void> {
     const state = normalizeSeasonState((await db.settings.get(SEASON_STATE_KEY))?.value);
     const profile = state.profiles.find((item) => item.id === id);
     if (!profile) throw new Error('The saved phase could not be found.');
-    if (state.activeSeasonId && state.activeSeasonId !== id && config.weeklyPlan) {
+    if (state.activeSeasonId !== id && config.weeklyPlan) {
       await archiveWeeklyPlanSnapshot(config.weeklyPlan);
     }
     const nextState = {

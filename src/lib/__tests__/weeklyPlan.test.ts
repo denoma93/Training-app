@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db';
-import { createWeeklyPlan, deleteWorkoutFromLibrary, getArchivedWeeklyPlans, getCurrentWeeklyPlan, getWorkoutLibrary, saveWeeklyPlan, saveWorkoutToLibrary, weekdayForDate, workoutTemplateForDay } from '../weeklyPlan';
+import { addRecipeToMeal, createWeeklyPlan, deleteWorkoutFromLibrary, getArchivedWeeklyPlans, getCurrentWeeklyPlan, getWorkoutLibrary, saveWeeklyPlan, saveWorkoutToLibrary, weekdayForDate, workoutTemplateForDay } from '../weeklyPlan';
 import { moveSupersetBlock, supersetBlocks, validSupersetPairs } from '../supersets';
 
 describe('weekly plan', () => {
@@ -168,6 +168,28 @@ describe('weekly plan', () => {
     await deleteWorkoutFromLibrary(imported.id);
     expect(await getCurrentWeeklyPlan()).toMatchObject({ gymDays: {}, workouts: [old] });
     expect((await getArchivedWeeklyPlans())[0].gymDays.monday).toBe(old.id);
+  });
+
+  it('adds a recipe to only the chosen meal of the current plan', async () => {
+    const existing = { id: 'oats', name: 'Oats', ingredients: [], instructions: '' };
+    const added = { id: 'eggs', name: 'Eggs', ingredients: [], instructions: 'Boil.' };
+    const plan = createWeeklyPlan('Current');
+    plan.mealSlots = [
+      { id: 'breakfast', name: 'Breakfast', options: [existing] },
+      { id: 'lunch', name: 'Lunch', options: [] },
+    ];
+    await saveWeeklyPlan(plan);
+
+    await addRecipeToMeal('breakfast', added);
+
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual([
+      { id: 'breakfast', name: 'Breakfast', options: [existing, added] },
+      plan.mealSlots[1],
+    ]);
+    expect(await getArchivedWeeklyPlans()).toEqual([]);
+    await expect(addRecipeToMeal('lunch', { ...added, name: ' ' })).rejects.toThrow('name');
+    await expect(addRecipeToMeal('dinner', added)).rejects.toThrow('no longer');
+    expect((await getCurrentWeeklyPlan())?.mealSlots[1].options).toEqual([]);
   });
 
   it('maps local calendar dates to weekdays with Monday as the first day', () => {

@@ -10,11 +10,11 @@ import { useAllData } from '../lib/useData';
 import { Icon } from '../components/Icon';
 import { CoachMeasurements } from '../components/CoachMeasurements';
 import {
+  dailyMetricAverages,
   getCompletedCardioPlanMinutesBetween,
   getDailyChecklistEntriesBetween,
   localDayKey,
-  recentLocalDayKeys,
-  stepsForStats,
+  weekLocalDayKeys,
 } from '../lib/dailyChecklist';
 import { getSeasonState } from '../lib/seasonStorage';
 import { prepReportProgress } from '../lib/seasons';
@@ -109,7 +109,7 @@ export default function ReportPage() {
             : `Week ${prepReport.week}, ${prepReport.weeksOut} week${prepReport.weeksOut === 1 ? '' : 's'} out`}
         </p>
       )}
-      <DailyAverages today={today} unit={unit} />
+      <DailyAverages weekStart={weekStart} unit={unit} />
       <ReportTime weekStart={weekStart} report={report} />
       <TrainingVolume volume={report?.volume ?? 0} unit={unit} />
 
@@ -223,40 +223,32 @@ export default function ReportPage() {
   );
 }
 
-function DailyAverages({ today, unit }: { today: string; unit: string }) {
-  const days = recentLocalDayKeys(7, new Date(`${today}T12:00:00`));
+function DailyAverages({ weekStart, unit }: { weekStart: number; unit: string }) {
+  const days = weekLocalDayKeys(localDayKey(new Date(weekStart)));
   const entries = useLiveQuery(
     () => getDailyChecklistEntriesBetween(days[0], days[days.length - 1]),
-    [today],
+    [days[0], days[6]],
   );
-  const weights = (entries ?? []).flatMap((entry) => entry.morningWeight == null ? [] : [entry.morningWeight]);
-  const steps = (entries ?? []).flatMap((entry) => {
-    const value = stepsForStats(entry);
-    return value == null ? [] : [value];
-  });
-  const average = (values: number[]) =>
-    values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-  const averageWeight = average(weights);
-  const averageSteps = average(steps);
+  const averages = dailyMetricAverages(entries ?? []);
 
   return (
     <section>
-      <h2 className="section-title flush">Daily averages · rolling 7 days</h2>
-      <p className="muted small stats-range-note">Including today, regardless of the report week. Average uses days with a value recorded.</p>
+      <h2 className="section-title flush">Daily averages · selected week</h2>
+      <p className="muted small stats-range-note">Average uses days with a value recorded in this week.</p>
       <div className="stats-rolling-averages">
         <div className="card stats-average-card">
           <span className="muted small">Morning weight</span>
           <strong className="stats-average-value">
-            {entries === undefined ? 'Loading…' : averageWeight == null ? '—' : `${fmtNum(Math.round(averageWeight * 10) / 10)} ${unit}`}
+            {entries === undefined ? 'Loading…' : averages.weight.average == null ? '—' : `${fmtNum(Math.round(averages.weight.average * 10) / 10)} ${unit}`}
           </strong>
-          <span className="muted small">{weights.length} of 7 days logged</span>
+          <span className="muted small">{averages.weight.days} of 7 days logged</span>
         </div>
         <div className="card stats-average-card">
           <span className="muted small">Steps</span>
           <strong className="stats-average-value">
-            {entries === undefined ? 'Loading…' : averageSteps == null ? '—' : Math.round(averageSteps).toLocaleString()}
+            {entries === undefined ? 'Loading…' : averages.steps.average == null ? '—' : Math.round(averages.steps.average).toLocaleString()}
           </strong>
-          <span className="muted small">{steps.length} of 7 days logged</span>
+          <span className="muted small">{averages.steps.days} of 7 days logged</span>
         </div>
       </div>
     </section>

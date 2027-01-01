@@ -10,6 +10,7 @@ import { useSettings } from '../lib/settings';
 import { Icon } from '../components/Icon';
 import { ExercisePreview, type Candidate } from '../components/ExercisePreview';
 import { Seg } from '../components/Seg';
+import { ExerciseForm } from '../components/ExerciseForm';
 
 export default function DiscoverPage() {
   const [params, setParams] = useSearchParams();
@@ -24,6 +25,8 @@ export default function DiscoverPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<{ candidate: Candidate; video?: VideoRef } | null>(null);
+
+  const [creating, setCreating] = useState(false);
 
   const mine = useLiveQuery(() => db.exercises.toArray(), []);
   const byName = useMemo(() => new Map((mine ?? []).map((e) => [e.name.trim().toLowerCase(), e])), [mine]);
@@ -142,7 +145,7 @@ export default function DiscoverPage() {
 
       <h2 className="section-title">Exercises{catalog.length ? ` · ${catalog.length}` : ''}</h2>
       {trimmed && !exact && (
-        <button className="row create-row" onClick={() => setPreview({ candidate: { name: titleCase(trimmed), muscle: muscle ?? undefined } })}>
+        <button className="row create-row" onClick={() => setCreating(true)}>
           <Icon name="plus" />
           <span>
             Add “<strong>{titleCase(trimmed)}</strong>” as a new exercise
@@ -183,6 +186,13 @@ export default function DiscoverPage() {
       {catalog.length === 0 && !trimmed && <p className="muted">No exercises in this group.</p>}
 
       <ExercisePreview candidate={preview?.candidate ?? null} initialVideo={preview?.video} onClose={() => setPreview(null)} />
+      <ExerciseForm
+        open={creating}
+        onClose={() => setCreating(false)}
+        onSaved={(id) => navigate(`/exercises/${id}`)}
+        initialName={titleCase(trimmed)}
+        initialMuscle={muscle ?? undefined}
+      />
     </div>
   );
 }

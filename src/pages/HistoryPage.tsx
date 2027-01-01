@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon';
 import { db, uid, type Exercise, type RepTarget, type WorkoutTemplate } from '../lib/db';
 import { MAX_COACH_PLAN_FILE_SIZE, parseCoachPlan, prepareCoachPlanImport, type CoachPlanImportPreview } from '../lib/coachPlan';
 import {
+  addRecipeToMeal,
   createWeeklyPlan,
   deleteWorkoutFromLibrary,
   getArchivedWeeklyPlans,
@@ -54,6 +55,7 @@ export default function HistoryPage() {
   const inactiveSeasonPlans = useLiveQuery(getInactiveSeasonPlans, []);
   const [showPreviousPlans, setShowPreviousPlans] = useState(false);
   const [editingPlan, setEditingPlan] = useState<EditingPlan | null>(null);
+  const [recipeMeal, setRecipeMeal] = useState<MealPlanSlot | null>(null);
   const [editingWorkout, setEditingWorkout] = useState<WorkoutTemplate | null>(null);
   const [suggestedExercises, setSuggestedExercises] = useState<Exercise[]>([]);
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
@@ -304,7 +306,7 @@ export default function HistoryPage() {
             {currentPlan === undefined ? (
               <p className="muted small">Loading nutrition plan…</p>
             ) : currentPlan ? (
-              <NutritionPlanSummary plan={currentPlan} />
+              <NutritionPlanSummary plan={currentPlan} onAddRecipe={setRecipeMeal} />
             ) : null}
             {coachImportStatus?.section === 'nutrition' && (
               <p className={coachImportStatus.error ? 'error small' : 'muted small'} role={coachImportStatus.error ? 'alert' : 'status'}>
@@ -344,6 +346,7 @@ export default function HistoryPage() {
           onSave={savePlan}
         />
       )}
+      {recipeMeal && <AddRecipeSheet key={recipeMeal.id} meal={recipeMeal} onClose={() => setRecipeMeal(null)} />}
       {editingWorkout && (
         <Sheet open title="Edit workout" onClose={() => setEditingWorkout(null)} tall>
           <WorkoutInPlanEditor
@@ -515,7 +518,7 @@ function TrainingPlanSummary({ plan }: { plan: WeeklyPlan }) {
   );
 }
 
-function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
+function NutritionPlanSummary({ plan, onAddRecipe }: { plan: WeeklyPlan; onAddRecipe?: (meal: MealPlanSlot) => void }) {
   return (
     plan.mealSlots.length > 0 || plan.nutritionGoals ? (
       <>
@@ -529,7 +532,7 @@ function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
           />
         )}
         {plan.mealSlots.length > 0 ? (
-          <RecipeCollection mealSlots={plan.mealSlots} showNutrition />
+          <RecipeCollection mealSlots={plan.mealSlots} showNutrition onAddRecipe={onAddRecipe} />
         ) : (
           <p className="muted small">No meals or recipes added yet.</p>
         )}
@@ -540,7 +543,15 @@ function NutritionPlanSummary({ plan }: { plan: WeeklyPlan }) {
   );
 }
 
-function RecipeCollection({ mealSlots, showNutrition = false }: { mealSlots: MealPlanSlot[]; showNutrition?: boolean }) {
+function RecipeCollection({
+  mealSlots,
+  showNutrition = false,
+  onAddRecipe,
+}: {
+  mealSlots: MealPlanSlot[];
+  showNutrition?: boolean;
+  onAddRecipe?: (meal: MealPlanSlot) => void;
+}) {
   return (
     <div className="weekly-plan-recipe-collection">
       {mealSlots.map((meal) => (
@@ -551,6 +562,17 @@ function RecipeCollection({ mealSlots, showNutrition = false }: { mealSlots: Mea
             <Icon name="down" size={18} />
           </summary>
           <div className="weekly-plan-meal-recipes">
+            {onAddRecipe && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                aria-label={`Add recipe to ${meal.name}`}
+                disabled={meal.options.length >= MAX_MEAL_OPTIONS}
+                onClick={() => onAddRecipe(meal)}
+              >
+                <Icon name="plus" size={14} /> Add recipe
+              </button>
+            )}
             {meal.options.length > 0 ? meal.options.map((recipe) => (
               <RecipeItem key={recipe.id} recipe={recipe} showNutrition={showNutrition} />
             )) : <p className="muted small">No recipes in this meal yet.</p>}
@@ -795,25 +817,6 @@ function NutritionPlanEditor({
     onChange(mealSlots.map((meal) => meal.id === mealId ? { ...meal, ...patch } : meal));
   }
 
-  function updateOption(mealId: string, optionId: string, patch: Partial<MealOption>) {
-    const meal = mealSlots.find((item) => item.id === mealId);
-    if (!meal) return;
-    updateMeal(mealId, {
-      options: meal.options.map((option) => option.id === optionId ? { ...option, ...patch } : option),
-    });
-  }
-
-  function updateIngredient(mealId: string, optionId: string, ingredientId: string, patch: Partial<MealIngredient>) {
-    const meal = mealSlots.find((item) => item.id === mealId);
-    const option = meal?.options.find((item) => item.id === optionId);
-    if (!meal || !option) return;
-    updateOption(mealId, optionId, {
-      ingredients: option.ingredients.map((ingredient) =>
-        ingredient.id === ingredientId ? { ...ingredient, ...patch } : ingredient,
-      ),
-    });
-  }
-
   return (
     <section className="card weekly-plan-editor-section weekly-plan-nutrition">
       <h3>My nutrition plan</h3>
@@ -875,26 +878,120 @@ function NutritionPlanEditor({
             </label>
           )}
           {meal.options.map((option) => (
-            <section className="card weekly-plan-meal-option" key={option.id}>
+            <RecipeFields
+              key={option.id}
+              option={option}
+              onChange={(patch) => updateMeal(meal.id, {
+                options: meal.options.map((item) => item.id === option.id ? { ...item, ...patch } : item),
+              })}
+              onRemove={() => updateMeal(meal.id, {
+                options: meal.options.filter((item) => item.id !== option.id),
+                ...(meal.plannedOptionId === option.id ? { plannedOptionId: undefined } : {}),
+              })}
+            />
+          ))}
+          <button
+            className="btn btn-ghost btn-small"
+            disabled={meal.options.length >= MAX_MEAL_OPTIONS}
+            onClick={() => updateMeal(meal.id, {
+              options: [...meal.options, { id: uid(), name: `Option ${meal.options.length + 1}`, ingredients: [], instructions: '' }],
+            })}
+          >
+            <Icon name="plus" size={14} /> Add recipe
+          </button>
+          <MealSuggestionSelect
+            disabled={meal.options.length >= MAX_MEAL_OPTIONS}
+            onPick={(option) => updateMeal(meal.id, { options: [...meal.options, option] })}
+          />
+        </section>
+      ))}
+    </section>
+  );
+}
+
+function MealSuggestionSelect({ disabled, onPick }: { disabled?: boolean; onPick: (option: MealOption) => void }) {
+  return (
+    <label>
+      Add meal suggestion
+      <select
+        value=""
+        disabled={disabled}
+        onChange={(event) => {
+          const suggestion = MEAL_SUGGESTIONS.find((item) => item.name === event.target.value);
+          if (suggestion) onPick(suggestedMeal(suggestion));
+        }}
+      >
+        <option value="">Choose a suggestion</option>
+        {MEAL_SUGGESTIONS.map((suggestion) => <option key={suggestion.name} value={suggestion.name}>{suggestion.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function AddRecipeSheet({ meal, onClose }: { meal: MealPlanSlot; onClose: () => void }) {
+  const [recipe, setRecipe] = useState<MealOption>(() => ({ id: uid(), name: '', ingredients: [], instructions: '' }));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function submit() {
+    setSaving(true);
+    setError('');
+    try {
+      await addRecipeToMeal(meal.id, recipe);
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Sheet open title={`Add recipe to ${meal.name}`} onClose={onClose} tall>
+      <div className="weekly-plan-editor weekly-plan-nutrition">
+        <MealSuggestionSelect onPick={setRecipe} />
+        <RecipeFields option={recipe} onChange={(patch) => setRecipe((current) => ({ ...current, ...patch }))} />
+        {error && <p className="error small" role="alert">{error}</p>}
+        <button className="btn btn-accent btn-block" onClick={() => void submit()} disabled={saving}>
+          {saving ? 'Saving…' : 'Save recipe'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function RecipeFields({
+  option,
+  onChange,
+  onRemove,
+}: {
+  option: MealOption;
+  onChange: (patch: Partial<MealOption>) => void;
+  onRemove?: () => void;
+}) {
+  function updateIngredient(ingredientId: string, patch: Partial<MealIngredient>) {
+    onChange({
+      ingredients: option.ingredients.map((ingredient) =>
+        ingredient.id === ingredientId ? { ...ingredient, ...patch } : ingredient,
+      ),
+    });
+  }
+
+  return (
+            <section className="card weekly-plan-meal-option">
               <div className="weekly-plan-meal-option-heading">
                 <label>
                   Recipe
                   <input
                     value={option.name}
                     maxLength={100}
-                    onChange={(event) => updateOption(meal.id, option.id, { name: event.target.value })}
+                    onChange={(event) => onChange({ name: event.target.value })}
                   />
                 </label>
-                <button
-                  className="icon-btn danger"
-                  aria-label={`Remove ${option.name}`}
-                  onClick={() => updateMeal(meal.id, {
-                    options: meal.options.filter((item) => item.id !== option.id),
-                    ...(meal.plannedOptionId === option.id ? { plannedOptionId: undefined } : {}),
-                  })}
-                >
-                  <Icon name="trash" size={16} />
-                </button>
+                {onRemove && (
+                  <button className="icon-btn danger" aria-label={`Remove ${option.name}`} onClick={onRemove}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                )}
               </div>
               <NutritionTotals result={nutritionForMeal(option)} />
               <div className="weekly-plan-ingredients">
@@ -906,7 +1003,7 @@ function NutritionPlanEditor({
                       <input
                         value={ingredient.name}
                         maxLength={100}
-                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { name: event.target.value, nutrition: undefined, nutritionSource: undefined })}
+                        onChange={(event) => updateIngredient(ingredient.id, { name: event.target.value, nutrition: undefined, nutritionSource: undefined })}
                       />
                     </label>
                     <label>
@@ -915,7 +1012,7 @@ function NutritionPlanEditor({
                         value={ingredient.amount}
                         maxLength={40}
                         placeholder="150"
-                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { amount: event.target.value })}
+                        onChange={(event) => updateIngredient(ingredient.id, { amount: event.target.value })}
                       />
                     </label>
                     <label>
@@ -924,13 +1021,13 @@ function NutritionPlanEditor({
                         value={ingredient.unit}
                         maxLength={30}
                         placeholder="g, tbsp, dl…"
-                        onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, { unit: event.target.value })}
+                        onChange={(event) => updateIngredient(ingredient.id, { unit: event.target.value })}
                       />
                     </label>
                     <button
                       className="icon-btn danger"
                       aria-label={`Remove ingredient ${ingredientIndex + 1} from ${option.name}`}
-                      onClick={() => updateOption(meal.id, option.id, {
+                      onClick={() => onChange({
                         ingredients: option.ingredients.filter((item) => item.id !== ingredient.id),
                       })}
                     >
@@ -947,7 +1044,7 @@ function NutritionPlanEditor({
                             <input
                               type="number" min="0" step="any"
                               value={ingredient.nutrition?.[key] ?? ''}
-                              onChange={(event) => updateIngredient(meal.id, option.id, ingredient.id, {
+                              onChange={(event) => updateIngredient(ingredient.id, {
                                 nutritionSource: undefined,
                                 nutrition: {
                                   ...ingredient.nutrition,
@@ -964,7 +1061,7 @@ function NutritionPlanEditor({
                 <button
                   className="btn btn-ghost btn-small"
                   disabled={option.ingredients.length >= MAX_MEAL_INGREDIENTS}
-                  onClick={() => updateOption(meal.id, option.id, {
+                  onClick={() => onChange({
                     ingredients: [...option.ingredients, { id: uid(), name: '', amount: '', unit: '' }],
                   })}
                 >
@@ -977,7 +1074,7 @@ function NutritionPlanEditor({
                     disabled={option.ingredients.length >= MAX_MEAL_INGREDIENTS}
                     onChange={(event) => {
                       const food = BASIC_FOODS.find((item) => item.id === Number(event.target.value));
-                      if (food) updateOption(meal.id, option.id, { ingredients: [...option.ingredients, foodIngredient(food)] });
+                      if (food) onChange({ ingredients: [...option.ingredients, foodIngredient(food)] });
                     }}
                   >
                     <option value="">Choose a food</option>
@@ -991,37 +1088,10 @@ function NutritionPlanEditor({
                   rows={4}
                   maxLength={5000}
                   value={option.instructions}
-                  onChange={(event) => updateOption(meal.id, option.id, { instructions: event.target.value })}
+                  onChange={(event) => onChange({ instructions: event.target.value })}
                 />
               </label>
             </section>
-          ))}
-          <button
-            className="btn btn-ghost btn-small"
-            disabled={meal.options.length >= MAX_MEAL_OPTIONS}
-            onClick={() => updateMeal(meal.id, {
-              options: [...meal.options, { id: uid(), name: `Option ${meal.options.length + 1}`, ingredients: [], instructions: '' }],
-            })}
-          >
-            <Icon name="plus" size={14} /> Add recipe
-          </button>
-          <label>
-            Add meal suggestion
-            <select
-              value=""
-              disabled={meal.options.length >= MAX_MEAL_OPTIONS}
-              onChange={(event) => {
-                const suggestion = MEAL_SUGGESTIONS.find((item) => item.name === event.target.value);
-                if (suggestion) updateMeal(meal.id, { options: [...meal.options, suggestedMeal(suggestion)] });
-              }}
-            >
-              <option value="">Choose a suggestion</option>
-              {MEAL_SUGGESTIONS.map((suggestion) => <option key={suggestion.name} value={suggestion.name}>{suggestion.name}</option>)}
-            </select>
-          </label>
-        </section>
-      ))}
-    </section>
   );
 }
 

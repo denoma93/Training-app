@@ -122,6 +122,37 @@ describe('season profiles', () => {
     expect(await getInactiveSeasonPlans()).toMatchObject([{ id: phase.id, name: 'Old phase', plan: { mealSlots: plan.mealSlots } }]);
   });
 
+  it('keeps plans into prep and every replaced version in previous plans', async () => {
+    const meals = (name: string) => [{ id: 'breakfast', name, options: [] }];
+    const replaceWith = async (name: string) => {
+      const current = (await getCurrentWeeklyPlan())!;
+      await saveWeeklyPlan({ ...current, id: name, mealSlots: meals(name) });
+    };
+    const manual = { ...createWeeklyPlan('Plan'), mealSlots: meals('Manual') };
+    await saveWeeklyPlan(manual);
+
+    const prep = await createAndActivateSeason(
+      { phase: 'on-prep', name: 'Prep', competitionDate: '2026-06-01' },
+      '2026-01-01',
+    );
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual(manual.mealSlots);
+
+    // The prep copy keeps the manual plan's ID, as do both archived versions of it.
+    await saveWeeklyPlan({ ...manual, mealSlots: meals('Prep edit') });
+    await replaceWith('Coach');
+    await deactivateSeason();
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual(manual.mealSlots);
+    await replaceWith('New');
+
+    const archives = await getArchivedWeeklyPlans();
+    expect(archives.map((plan) => plan.mealSlots[0].name)).toEqual(['Prep edit', 'Coach', 'Manual']);
+    expect(new Set(archives.map((plan) => plan.id)).size).toBe(3);
+
+    await activateSeason(prep.id);
+    expect((await getCurrentWeeklyPlan())?.mealSlots).toEqual(meals('Coach'));
+    expect((await getArchivedWeeklyPlans()).map((plan) => plan.mealSlots[0].name)).toContain('New');
+  });
+
   it('archives the outgoing phase when activating another saved phase', async () => {
     const first = await createAndActivateSeason({ phase: 'off-season', name: 'First' }, '2026-01-01');
     const plan = createWeeklyPlan('First plan');
